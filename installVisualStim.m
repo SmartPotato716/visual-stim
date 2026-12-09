@@ -8,12 +8,14 @@ function installation = installVisualStim
 %
 % The installer:
 %   1. Adds this package to the MATLAB path.
-%   2. Locates and validates Psychtoolbox.
-%   3. Collects display geometry and screen selection.
-%   4. Collects optional Arduino TTL settings.
-%   5. Activates the bundled in-vivo-patch analysis functions.
-%   6. Selects a default output directory.
-%   7. Saves readable settings to config/installation.json.
+%   2. Selects the Python that comes with PsychoPy and checks it.
+%   3. Selects the stimulus screen (PsychoPy numbering) and runs the
+%      rendering self-test, which measures PsychoPy's grating convention.
+%   4. Collects display geometry, the timing check and display warping.
+%   5. Collects optional TTL output settings (NI-DAQmx line or Arduino).
+%   6. Activates the bundled in-vivo-patch analysis functions.
+%   7. Selects a default output directory.
+%   8. Saves readable settings to config/installation.json.
 
 projectRoot = fileparts(mfilename('fullpath'));
 addpath(projectRoot);
@@ -21,140 +23,72 @@ addpath(projectRoot);
 fprintf('\nVisual stimulation package setup\n');
 fprintf('================================\n\n');
 
-%% Psychtoolbox
-% Reuse the installation already selected by MATLAB when possible. This is
-% especially useful on shared acquisition computers where Psychtoolbox is
-% centrally managed. Ask for a folder only when it is not currently visible.
-existingSetupFile = which('PsychDefaultSetup');
-psychtoolboxAutoDetected = ~isempty(existingSetupFile);
-if psychtoolboxAutoDetected
-    setupDirectory = fileparts(existingSetupFile);
-    [setupParent, setupFolderName] = fileparts(setupDirectory);
-    if strcmpi(setupFolderName, 'PsychBasic')
-        psychtoolboxPath = setupParent;
-    else
-        psychtoolboxPath = setupDirectory;
-    end
-    fprintf('Using Psychtoolbox already on the MATLAB path: %s\n\n', ...
-        psychtoolboxPath);
-else
-    uiwait(msgbox({ ...
-        'Psychtoolbox was not found on the current MATLAB path.', ...
-        'Select the Psychtoolbox installation folder.', ...
-        'The selected folder must contain PsychDefaultSetup.m, either', ...
-        'directly or in one of its subfolders.'}, ...
-        'Select Psychtoolbox', 'modal'));
-    psychtoolboxPath = uigetdir(pwd, 'Select the Psychtoolbox folder');
-    if isequal(psychtoolboxPath, 0)
-        error('vstim:InstallCancelled', ...
-            'Installation cancelled before selecting Psychtoolbox.')
-    end
+%% PsychoPy
+% Stimuli are presented by PsychoPy in a separate Python process. Use the
+% Python interpreter that ships with the PsychoPy standalone installer: it
+% already contains PsychoPy, numpy, pyglet and pyserial.
+pythonExecutable = selectPsychoPyPython();
+fprintf('Checking PsychoPy in %s ...\n', pythonExecutable);
+check = vstim.runPresenterCommand(pythonExecutable, "check", strings(1,0), 180);
+if isempty(check.packages.psychopy) || isempty(check.packages.numpy)
+    error('vstim:PsychoPyMissing', ...
+        ['%s cannot import PsychoPy and numpy:\n%s\nSelect the python ' ...
+         'executable inside the PsychoPy installation folder.'], ...
+        pythonExecutable, strjoin(string(check.problems), newline))
 end
-setupMatches = dir(fullfile(psychtoolboxPath, '**', 'PsychDefaultSetup.m'));
-screenMatches = dir(fullfile(psychtoolboxPath, '**', 'Screen.*'));
-screenMatches = screenMatches(startsWith(string({screenMatches.name}), "Screen."));
-if isempty(setupMatches) || isempty(screenMatches)
-    error('vstim:PsychtoolboxNotFound', ...
-        ['The selected folder does not provide PsychDefaultSetup and Screen. ' ...
-         'Select the top-level Psychtoolbox folder.'])
-end
-vstim.addPsychtoolboxPath(psychtoolboxPath);
-
-% A source checkout can contain PsychDefaultSetup and Screen while still
-% missing platform-specific runtime or licensing components. Confirm that
-% the Screen MEX file can actually load before collecting experiment
-% settings.
-try
-    AssertOpenGL;
-catch firstOpenGLError
-    setupFile = dir(fullfile(psychtoolboxPath, '**', 'SetupPsychtoolbox.m'));
-    if isempty(setupFile)
-        error('vstim:PsychtoolboxIncomplete', ...
-            ['Psychtoolbox files were found, but Screen cannot load:\n\n%s\n\n' ...
-             'Install a complete Psychtoolbox release and rerun this installer.'], ...
-            firstOpenGLError.message)
-    end
-
-    choice = questdlg({ ...
-        'Psychtoolbox is present but has not completed its platform setup.', ...
-        'Its Screen module cannot currently load.', ...
-        ' ', ...
-        'Run the official SetupPsychtoolbox routine now?', ...
-        'This may open Psychtoolbox license and dependency prompts.'}, ...
-        'Complete Psychtoolbox setup', 'Run setup', 'Cancel', 'Run setup');
-    if ~strcmp(choice, 'Run setup')
-        error('vstim:PsychtoolboxIncomplete', ...
-            ['Psychtoolbox Screen cannot load. Run SetupPsychtoolbox from ' ...
-             'the selected Psychtoolbox folder, then rerun installVisualStim.'])
-    end
-
-    setupDirectory = setupFile(1).folder;
-    previousDirectory = pwd;
-    directoryCleanup = onCleanup(@() cd(previousDirectory));
-    cd(setupDirectory);
-    SetupPsychtoolbox;
-    clear directoryCleanup
-    cd(previousDirectory);
-    vstim.addPsychtoolboxPath(psychtoolboxPath);
-
-    try
-        AssertOpenGL;
-    catch secondOpenGLError
-        error('vstim:PsychtoolboxSetupFailed', ...
-            ['Psychtoolbox setup completed but Screen still cannot load:\n\n%s\n\n' ...
-             'Resolve this Psychtoolbox installation error before running stimuli.'], ...
-            secondOpenGLError.message)
-    end
-end
-
-% VisualStimGUI uses Screen-based mouse cancellation on Windows and does not
-% require PsychHID. Do not probe the keyboard here because affected shared
-% computers can block indefinitely inside KbCheck.
-if ispc
-    keyboardAvailable = false;
-    keyboardDiagnostic = ...
-        "Not probed; GUI runs use Screen-based mouse cancellation.";
-else
-    try
-        [keyboardAvailable, keyboardDiagnostic] = ...
-            vstim.checkKeyboardAccess;
-    catch keyboardError
-        uiwait(errordlg(keyboardError.message, ...
-            'Keyboard permission required', 'modal'));
-        rethrow(keyboardError)
-    end
-end
+fprintf('PsychoPy %s on Python %s.\n\n', check.packages.psychopy, ...
+    check.pythonVersion);
 
 %% Display configuration
-screenNumber = NaN; % NaN means choose the highest-numbered screen at run time.
+screenNumber = NaN; % NaN means the last PsychoPy screen at run time.
 resolutionPx = [1920 1080];
-try
-    availableScreens = Screen('Screens');
-    screenLabels = ["Automatic (highest-numbered screen)", ...
-        "Screen " + string(availableScreens)];
+screens = check.screens;
+if isempty(screens)
+    warning('vstim:ScreenEnumerationFailed', ...
+        'PsychoPy reported no screens. Automatic selection will be used.')
+else
+    screenLabels = ["Automatic (last screen)", arrayfun(@(sc) string(sprintf( ...
+        'Screen %d: %dx%d at (%d, %d)', sc.index, sc.widthPx, sc.heightPx, ...
+        sc.xPx, sc.yPx)), screens(:)')];
     [selection, accepted] = listdlg('PromptString', ...
-        'Select the default stimulus display:', ...
+        'Select the stimulus display (PsychoPy screen numbering):', ...
         'SelectionMode', 'single', 'ListString', cellstr(screenLabels), ...
-        'InitialValue', 1, 'Name', 'Stimulus display');
+        'InitialValue', 1, 'Name', 'Stimulus display', 'ListSize', [360 160]);
     if ~accepted
         error('vstim:InstallCancelled', 'Installation cancelled.')
     end
     if selection > 1
-        screenNumber = availableScreens(selection-1);
-    end
-    if isnan(screenNumber)
-        geometryScreen = max(availableScreens);
+        screenNumber = screens(selection-1).index;
+        geometryScreen = screens(selection-1);
     else
-        geometryScreen = screenNumber;
+        geometryScreen = screens(end);
     end
-    screenRect = Screen('Rect', geometryScreen);
-    resolutionPx = [RectWidth(screenRect), RectHeight(screenRect)];
-catch ME
-    if strcmp(ME.identifier, 'vstim:InstallCancelled')
-        rethrow(ME)
+    resolutionPx = [geometryScreen.widthPx, geometryScreen.heightPx];
+end
+
+%% Rendering self-test
+% Draws reference stimuli off-screen in a small window and compares the
+% pixels with the formulas Psychtoolbox used. This measures PsychoPy's
+% grating phase convention (and therefore drift direction) on this computer.
+selftestScreen = strings(1,0);
+if ~isnan(screenNumber)
+    selftestScreen = ["--screen", string(screenNumber)];
+end
+fprintf('Running the PsychoPy rendering self-test ...\n');
+selftest = vstim.runPresenterCommand(pythonExecutable, "selftest", ...
+    selftestScreen, 180);
+printSelftest(selftest);
+if ~selftest.passed
+    choice = questdlg({ ...
+        'The PsychoPy rendering self-test did not pass (details are in the', ...
+        'Command Window). Grating protocols will refuse to run until it', ...
+        'passes. Bars and sparse noise are unaffected.', ' ', ...
+        'Continue the installation anyway?'}, 'Rendering self-test', ...
+        'Continue', 'Cancel', 'Cancel');
+    if ~strcmp(choice, 'Continue')
+        error('vstim:InstallCancelled', ...
+            'Installation cancelled after a failed rendering self-test.')
     end
-    warning('vstim:ScreenEnumerationFailed', ...
-        'Could not enumerate screens. Automatic selection will be used.')
 end
 
 defaults = {'52.7', '29.6', '9', '0', '0'};
@@ -188,39 +122,92 @@ monitorCenterAzimuthDeg = geometryCfg.display.monitorCenterAzimuthDeg;
 monitorCenterElevationDeg = geometryCfg.display.monitorCenterElevationDeg;
 
 skipAnswer = questdlg( ...
-    ['Keep Psychtoolbox synchronization tests enabled? ' ...
+    ['Require a stable refresh-rate measurement before each run? ' ...
      'This is strongly recommended for experiments.'], ...
-    'Timing tests', 'Keep enabled', 'Skip for testing', 'Keep enabled');
+    'Timing check', 'Require (recommended)', 'Skip for testing', ...
+    'Require (recommended)');
 skipSyncTests = strcmp(skipAnswer, 'Skip for testing');
 
-warpAnswer = questdlg({ ...
-    'Apply a Psychtoolbox geometry-correction warp?', ...
-    ' ', ...
-    'The default is constant-pixel presentation with no warp.', ...
-    'Enabling correction requires an existing Psychtoolbox calibration', ...
-    'MAT file generated for this monitor and viewing geometry.'}, ...
-    'Geometry correction', 'No warp (default)', ...
-    'Select calibration file', 'No warp (default)');
-geometryCorrectionEnabled = strcmp(warpAnswer, 'Select calibration file');
-geometryCalibrationFile = "";
-if geometryCorrectionEnabled
-    [calibrationName, calibrationPath] = uigetfile('*.mat', ...
-        'Select Psychtoolbox geometry-correction calibration');
-    if isequal(calibrationName, 0)
+warpChoices = ["No warp (default)", "Spherical (PsychoPy Warper)", ...
+    "Cylindrical (PsychoPy Warper)", "PsychoPy warp file"];
+[warpSelection, accepted] = listdlg('PromptString', ...
+    {'Display warping. The default is unwarped, constant-pixel', ...
+     'presentation. Psychtoolbox calibration files cannot be used.'}, ...
+    'SelectionMode', 'single', 'ListString', cellstr(warpChoices), ...
+    'InitialValue', 1, 'Name', 'Display warping', 'ListSize', [360 100]);
+if ~accepted
+    error('vstim:InstallCancelled', 'Installation cancelled.')
+end
+warpModes = ["none", "spherical", "cylindrical", "warpfile"];
+warpMode = warpModes(warpSelection);
+warpFile = "";
+if warpMode == "warpfile"
+    [warpName, warpPath] = uigetfile('*.*', 'Select a PsychoPy warp file');
+    if isequal(warpName, 0)
         error('vstim:InstallCancelled', ...
-            'Installation cancelled before selecting a calibration file.')
+            'Installation cancelled before selecting a warp file.')
     end
-    geometryCalibrationFile = string(fullfile(calibrationPath, calibrationName));
+    warpFile = string(fullfile(warpPath, warpName));
 end
 
-%% Optional Arduino TTL
-ttlAnswer = questdlg('Enable Arduino TTL output by default?', ...
-    'Arduino TTL', 'Enable', 'Disable', 'Enable');
-ttlEnabled = strcmp(ttlAnswer, 'Enable');
+%% Optional TTL output
+% The TTL marks each stimulus onset for the recording system. It can come
+% from an NI-DAQmx digital line (e.g. a USB-6001) or from an Arduino.
+nidaqLines = nidaqDigitalLines(check);
+ttlChoices = ["NI-DAQmx digital line (e.g. USB-6001)", ...
+    "Arduino (serial port)", "Disabled"];
+initialChoice = 2;
+if ~isempty(nidaqLines)
+    initialChoice = 1;
+end
+[ttlSelection, accepted] = listdlg('PromptString', ...
+    'TTL output marking each stimulus onset:', 'SelectionMode', 'single', ...
+    'ListString', cellstr(ttlChoices), 'InitialValue', initialChoice, ...
+    'Name', 'TTL output', 'ListSize', [340 80]);
+if ~accepted
+    error('vstim:InstallCancelled', 'Installation cancelled.')
+end
+ttlEnabled = ttlSelection ~= 3;
+syncDevice = "arduino";
+nidaqLine = "Dev1/port0/line0";
 serialPort = "COM9";
 baudRate = 128000;
 
-if ttlEnabled
+if ttlSelection == 1
+    syncDevice = "nidaq";
+    if ~isfield(check.packages, 'nidaqmx') || isempty(check.packages.nidaqmx)
+        error('vstim:NidaqmxMissing', ...
+            ['PsychoPy''s Python cannot import nidaqmx. Install it (from an ' ...
+             'administrator command prompt if PsychoPy is in Program Files):' ...
+             '\n  "%s" -m pip install nidaqmx\nThe NI-DAQmx driver must also ' ...
+             'be installed. Then run installVisualStim again.'], pythonExecutable)
+    end
+    if isempty(nidaqLines)
+        lineAnswer = inputdlg({['No NI-DAQmx digital lines were found. ' ...
+            'Digital output line:']}, 'NI-DAQmx line', [1 50], {char(nidaqLine)});
+        if isempty(lineAnswer)
+            error('vstim:InstallCancelled', 'Installation cancelled.')
+        end
+        nidaqLine = string(strtrim(lineAnswer{1}));
+    else
+        [lineSelection, accepted] = listdlg('PromptString', ...
+            'Select the digital output line wired to the recording system:', ...
+            'SelectionMode', 'single', 'ListString', cellstr(nidaqLines), ...
+            'InitialValue', 1, 'Name', 'NI-DAQmx line', 'ListSize', [340 200]);
+        if ~accepted
+            error('vstim:InstallCancelled', 'Installation cancelled.')
+        end
+        nidaqLine = extractBefore(nidaqLines(lineSelection) + " ", " ");
+    end
+    fprintf('Driving %s low to check it ...\n', nidaqLine);
+    [lineOK, lineDiagnostic] = vstim.forceTtlLow(struct('enabled', true, ...
+        'device', "nidaq", 'nidaqLine', nidaqLine), pythonExecutable);
+    if ~lineOK
+        error('vstim:NidaqLineFailed', 'Could not use %s:\n%s', ...
+            nidaqLine, lineDiagnostic)
+    end
+    fprintf('%s is usable and low.\n\n', nidaqLine);
+elseif ttlSelection == 2
     ports = string(serialportlist("all"));
     portChoices = [ports(:); "Enter another port"];
     if isempty(ports)
@@ -275,12 +262,21 @@ if isequal(outputDirectory, 0)
 end
 
 %% Save installation settings
-installation.schemaVersion = "1.0.0";
+% 2.0.0: PsychoPy presenter (psychopy section, warpMode, PsychoPy screens).
+installation.schemaVersion = "2.0.0";
 installation.projectRoot = string(projectRoot);
 installation.platform = string(computer);
 installation.matlabRelease = string(version('-release'));
-installation.psychtoolboxPath = string(psychtoolboxPath);
-installation.psychtoolboxAutoDetected = psychtoolboxAutoDetected;
+installation.psychopy.pythonExecutable = string(pythonExecutable);
+installation.psychopy.pythonVersion = string(check.pythonVersion);
+installation.psychopy.psychopyVersion = string(check.packages.psychopy);
+installation.psychopy.pyserialVersion = string(check.packages.pyserial);
+installation.psychopy.selftestPassed = logical(selftest.passed);
+installation.psychopy.selftestAt = string(datetime('now', ...
+    'Format', 'yyyy-MM-dd HH:mm:ss'));
+installation.psychopy.gratingPhaseSign = selftestValue(selftest, 'gratingPhaseSign');
+installation.psychopy.gratingPhaseOffsetCycles = ...
+    selftestValue(selftest, 'gratingPhaseOffsetCycles');
 installation.display.screenNumber = screenNumber;
 installation.display.monitorWidthCm = monitorWidthCm;
 installation.display.monitorHeightCm = monitorHeightCm;
@@ -297,13 +293,12 @@ installation.display.monitorForwardDistanceCm = ...
 installation.display.azimuthLimitsDeg = azimuthLimitsDeg;
 installation.display.elevationLimitsDeg = elevationLimitsDeg;
 installation.display.skipSyncTests = skipSyncTests;
-installation.display.geometryCorrectionEnabled = geometryCorrectionEnabled;
-installation.display.geometryCalibrationFile = geometryCalibrationFile;
-installation.keyboard.preflightSucceeded = ...
-    keyboardAvailable && strlength(keyboardDiagnostic) == 0;
-installation.keyboard.runtimeRetryEnabled = ispc;
-installation.keyboard.diagnostic = keyboardDiagnostic;
+installation.display.warpMode = warpMode;
+installation.display.warpFile = warpFile;
+installation.display.warpEyepoint = [];
 installation.sync.enabled = ttlEnabled;
+installation.sync.device = syncDevice;
+installation.sync.nidaqLine = nidaqLine;
 installation.sync.port = serialPort;
 installation.sync.baudRate = baudRate;
 installation.session.outputDirectory = string(outputDirectory);
@@ -327,10 +322,9 @@ cleanup = onCleanup(@() fclose(fid));
 fprintf(fid, '%s\n', jsonencode(installation, PrettyPrint=true));
 clear cleanup
 
-% Persist package and Psychtoolbox paths when MATLAB permits it. The JSON
-% configuration remains valid even if savepath is unavailable.
+% Persist package paths when MATLAB permits it. The JSON configuration
+% remains valid even if savepath is unavailable.
 addpath(projectRoot);
-vstim.addPsychtoolboxPath(psychtoolboxPath);
 addpath(genpath(vendorRoot));
 addpath(projectRoot,'-begin');
 pathStatus = savepath;
@@ -340,11 +334,18 @@ if pathStatus ~= 0
          'at the beginning of future MATLAB sessions.'])
 end
 
-fprintf('Psychtoolbox: %s\n', psychtoolboxPath);
+fprintf('PsychoPy Python: %s\n', pythonExecutable);
+fprintf('Rendering self-test passed: %s\n', string(selftest.passed));
 fprintf('Bundled in-vivo-patch code: %s\n', vendorRoot);
 fprintf('Configuration: %s\n', configFile);
 fprintf('Output folder: %s\n', outputDirectory);
-fprintf('TTL enabled by default: %s\n\n', string(ttlEnabled));
+if ttlEnabled && syncDevice == "nidaq"
+    fprintf('TTL output: NI-DAQmx line %s\n\n', nidaqLine);
+elseif ttlEnabled
+    fprintf('TTL output: Arduino on %s\n\n', serialPort);
+else
+    fprintf('TTL output: disabled\n\n');
+end
 fprintf('Monitor azimuth limits: [%.2f %.2f] deg\n', azimuthLimitsDeg);
 fprintf('Monitor elevation limits: [%.2f %.2f] deg\n\n', elevationLimitsDeg);
 
@@ -370,5 +371,100 @@ value = str2double(text);
 if ~isfinite(value)
     error('vstim:InvalidInstallationValue', ...
         '%s must be a finite number.', label)
+end
+end
+
+function pythonExecutable = selectPsychoPyPython
+% Prefer VSTIM_PYTHON, then a previous selection, then the standard
+% PsychoPy standalone locations; otherwise ask for the file.
+candidates = string(getenv('VSTIM_PYTHON'));
+previous = vstim.loadInstallationConfig();
+if isfield(previous, 'psychopy') && isfield(previous.psychopy, 'pythonExecutable')
+    candidates(end+1) = string(previous.psychopy.pythonExecutable);
+end
+if ispc
+    roots = [string(getenv('ProgramFiles')), ...
+        string(getenv('LOCALAPPDATA')) + "\Programs"];
+    for root = roots
+        candidates = [candidates, root + "\PsychoPy\python.exe", ...
+            root + "\PsychoPy3\python.exe"]; %#ok<AGROW>
+    end
+elseif ismac
+    candidates(end+1) = "/Applications/PsychoPy.app/Contents/MacOS/python";
+end
+candidates = candidates(strlength(candidates) > 0);
+found = candidates(arrayfun(@isfile, candidates));
+if ~isempty(found)
+    choice = questdlg({'Use this Python for PsychoPy?', char(found(1))}, ...
+        'PsychoPy Python', 'Use it', 'Choose another', 'Use it');
+    if strcmp(choice, 'Use it')
+        pythonExecutable = found(1);
+        return
+    elseif isempty(choice)
+        error('vstim:InstallCancelled', 'Installation cancelled.')
+    end
+end
+uiwait(msgbox({ ...
+    'Select the python executable that comes with PsychoPy.', ...
+    'With the PsychoPy standalone installer this is python.exe in the', ...
+    'PsychoPy installation folder, e.g. C:\Program Files\PsychoPy.'}, ...
+    'Select PsychoPy Python', 'modal'));
+if ispc
+    filter = {'python.exe', 'Python executable (python.exe)'};
+else
+    filter = {'*', 'Python executable'};
+end
+[name, folder] = uigetfile(filter, 'Select the PsychoPy python executable');
+if isequal(name, 0)
+    error('vstim:InstallCancelled', ...
+        'Installation cancelled before selecting PsychoPy''s Python.')
+end
+pythonExecutable = string(fullfile(folder, name));
+end
+
+function printSelftest(report)
+if isfield(report, 'error') && strlength(string(report.error)) > 0
+    fprintf('  Self-test error: %s\n', string(report.error));
+end
+if isfield(report, 'checks') && ~isempty(report.checks)
+    checks = report.checks;
+    if ~iscell(checks)
+        % The checks carry different fields, so jsondecode may return a
+        % cell array; never concatenate them into one struct array.
+        checks = num2cell(checks);
+    end
+    for k = 1:numel(checks)
+        check = checks{k};
+        if check.passed
+            mark = 'PASS';
+        else
+            mark = 'FAIL';
+        end
+        fprintf('  [%s] %s: %s\n', mark, check.name, check.detail);
+    end
+end
+fprintf('\n');
+end
+
+function value = selftestValue(report, name)
+value = NaN;
+if isfield(report, name) && ~isempty(report.(name))
+    value = double(report.(name));
+end
+end
+
+function lines = nidaqDigitalLines(check)
+% "Dev1/port0/line0 (USB-6001)" for every NI-DAQmx digital output line.
+lines = strings(0, 1);
+if ~isfield(check, 'nidaqDevices') || isempty(check.nidaqDevices)
+    return
+end
+devices = check.nidaqDevices;
+if ~iscell(devices)
+    devices = num2cell(devices);
+end
+for k = 1:numel(devices)
+    doLines = string(devices{k}.doLines);
+    lines = [lines; doLines(:) + " (" + string(devices{k}.productType) + ")"]; %#ok<AGROW>
 end
 end

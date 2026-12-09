@@ -1,6 +1,8 @@
 function report = checkVisualStimCompatibility
 %CHECKVISUALSTIMCOMPATIBILITY Check requirements for both MATLAB GUIs.
 % This is read-only and safe to run before connecting the Arduino or monitor.
+% It starts PsychoPy's Python briefly to list its packages and screens; no
+% stimulus window is opened.
 
 component = strings(0,1);
 status = strings(0,1);
@@ -22,38 +24,61 @@ projectRoot = fileparts(mfilename('fullpath'));
 installation = vstim.loadInstallationConfig(projectRoot);
 addCheck("Installation configuration",~isempty(fieldnames(installation)), ...
     "WARN","Run installVisualStim if this is missing.");
-addCheck("PsychDefaultSetup",~isempty(which('PsychDefaultSetup')),"FAIL", ...
-    "Psychtoolbox must be selected with installVisualStim.");
-addCheck("Psychtoolbox Screen",~isempty(which('Screen')),"FAIL", ...
-    "A platform-compatible Psychtoolbox Screen MEX is required.");
-keyboardPresent = ~isempty(which('KbCheck'));
-keyboardAvailable = false;
-keyboardDetail = "KbCheck is missing; Escape abort will be disabled.";
-if ispc
-    % Never invoke KbCheck during Windows compatibility testing. The GUI
-    % cancel control uses Screen's mouse helper instead of PsychHID.
-    keyboardAvailable = true;
-    keyboardDetail = ...
-        "Not probed on Windows; GUI cancellation does not require PsychHID.";
-elseif keyboardPresent
+addCheck("MATLAB Java (presenter process control)",usejava('jvm'), ...
+    "FAIL","Start MATLAB normally (not with -nojvm).");
+pythonExecutable = "";
+try
+    [pythonExecutable, pythonSource] = ...
+        vstim.presenterPythonExecutable(installation);
+    addCheck("PsychoPy Python",true,"FAIL", ...
+        pythonExecutable+" ("+pythonSource+")");
+catch pythonError
+    addCheck("PsychoPy Python",false,"FAIL",string(pythonError.message));
+end
+if strlength(pythonExecutable) > 0 && usejava('jvm')
     try
-        [keyboardAvailable, keyboardDiagnostic] = ...
-            vstim.checkKeyboardAccess;
-        if keyboardAvailable && strlength(keyboardDiagnostic) == 0
-            keyboardDetail = "Escape safety control is available.";
-        elseif keyboardAvailable
-            keyboardDetail = ...
-                "Windows preflight was inconclusive; keyboard access will " + ...
-                "be retried during stimulus startup.";
-        else
-            keyboardDetail = "Keyboard access failed; stimuli can run on " + ...
-                "Windows with Escape abort disabled. " + keyboardDiagnostic;
+        environment = vstim.runPresenterCommand(pythonExecutable, "check", ...
+            strings(1,0), 180);
+        packages = environment.packages;
+        addCheck("PsychoPy",~isempty(packages.psychopy),"FAIL", ...
+            "Version "+packageText(packages.psychopy)+" on Python "+ ...
+            string(environment.pythonVersion));
+        addCheck("numpy",~isempty(packages.numpy),"FAIL", ...
+            "Version "+packageText(packages.numpy));
+        ttlConfigured = isfield(installation,'sync') && installation.sync.enabled;
+        nidaqConfigured = ttlConfigured && isfield(installation.sync,'device') && ...
+            string(installation.sync.device) == "nidaq";
+        serialStatus = "WARN";
+        if ttlConfigured && ~nidaqConfigured
+            serialStatus = "FAIL";
         end
-    catch keyboardError
-        keyboardDetail = string(keyboardError.message);
+        addCheck("pyserial (Arduino TTL)",~isempty(packages.pyserial), ...
+            serialStatus,"Version "+packageText(packages.pyserial));
+        screenCount = numel(environment.screens);
+        screenDetail = sprintf('%d screen(s) visible to PsychoPy.',screenCount);
+        screenOK = screenCount > 0;
+        if isfield(installation,'display') && ...
+                isfield(installation.display,'screenNumber') && ...
+                ~isempty(installation.display.screenNumber)
+            configured = double(installation.display.screenNumber);
+            screenOK = screenOK && configured < screenCount;
+            screenDetail = screenDetail + sprintf( ...
+                ' Configured stimulus screen: %d.',configured);
+        end
+        addCheck("Stimulus screen",screenOK,"FAIL",screenDetail);
+        for problem = string(environment.problems(:))'
+            addCheck("Python environment note",false,"WARN",problem);
+        end
+    catch environmentError
+        addCheck("PsychoPy environment",false,"FAIL", ...
+            string(environmentError.message));
     end
 end
-addCheck("Psychtoolbox keyboard",keyboardAvailable,"WARN",keyboardDetail);
+verified = isfield(installation,'psychopy') && ...
+    isfield(installation.psychopy,'selftestPassed') && ...
+    logical(installation.psychopy.selftestPassed);
+addCheck("PsychoPy rendering self-test",verified,"WARN", ...
+    "Required for grating protocols; run installVisualStim to repeat it.");
 vendorRoot = fullfile(projectRoot,'vendor','in_vivo_patch');
 addpath(genpath(vendorRoot));
 addCheck("Bundled WaveSurfer loadws",~isempty(which('loadws')),"FAIL", ...
@@ -81,8 +106,33 @@ else
         string(computer)+" (Windows should run this check separately).");
 end
 
-if ~isempty(fieldnames(installation)) && ...
-        isfield(installation,'sync') && installation.sync.enabled
+syncConfigured = ~isempty(fieldnames(installation)) && ...
+    isfield(installation,'sync') && installation.sync.enabled;
+if syncConfigured && isfield(installation.sync,'device') && ...
+        string(installation.sync.device) == "nidaq"
+    configuredLine = string(installation.sync.nidaqLine);
+    if exist('environment','var') && isfield(environment,'nidaqDevices')
+        hasNidaqmx = isfield(environment.packages,'nidaqmx') && ...
+            ~isempty(environment.packages.nidaqmx);
+        addCheck("nidaqmx (NI-DAQmx TTL)",hasNidaqmx,"FAIL", ...
+            "Version "+packageText(getfieldOr(environment.packages,'nidaqmx'))+ ...
+            "; install with: python -m pip install nidaqmx");
+        availableLines = strings(1,0);
+        devices = environment.nidaqDevices;
+        if ~iscell(devices)
+            devices = num2cell(devices);
+        end
+        for k = 1:numel(devices)
+            availableLines = [availableLines, string(devices{k}.doLines)']; %#ok<AGROW>
+        end
+        addCheck("Configured NI-DAQmx line",any(strcmpi(availableLines,configuredLine)), ...
+            "FAIL","Configured: "+configuredLine+"; available: "+ ...
+            strjoin(availableLines,", "));
+    else
+        addCheck("Configured NI-DAQmx line","", "WARN", ...
+            "Configured: "+configuredLine+" (PsychoPy check unavailable).");
+    end
+elseif syncConfigured
     availablePorts = string(serialportlist("all"));
     configuredPort = string(installation.sync.port);
     portFound = any(strcmpi(availablePorts,configuredPort));
@@ -90,7 +140,7 @@ if ~isempty(fieldnames(installation)) && ...
         "Configured: "+configuredPort+"; available: "+ ...
         strjoin(availablePorts,", "));
 else
-    addCheck("Arduino TTL","", "WARN", ...
+    addCheck("TTL output","", "WARN", ...
         "TTL is disabled or not configured; dry runs remain available.");
 end
 
@@ -120,5 +170,20 @@ if isempty(tokens)
 else
     year = str2double(tokens{1});
     half = string(tokens{2});
+end
+end
+
+function text = packageText(version)
+if isempty(version)
+    text = "missing";
+else
+    text = string(version);
+end
+end
+
+function value = getfieldOr(s, name)
+value = [];
+if isfield(s, name)
+    value = s.(name);
 end
 end

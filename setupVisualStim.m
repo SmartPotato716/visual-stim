@@ -1,5 +1,5 @@
 function installation = setupVisualStim
-%SETUPVISUALSTIM Restore saved package and Psychtoolbox paths.
+%SETUPVISUALSTIM Restore the saved package and analysis paths.
 % Use this at the start of a MATLAB session only if installVisualStim could
 % not persist the MATLAB search path.
 

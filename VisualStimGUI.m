@@ -93,9 +93,11 @@ runButton = uibutton(footer, 'Text', 'Run stimulus', ...
     'FontColor', [1 1 1], 'ButtonPushedFcn', @runPressed);
 cancelButton = uibutton(footer, 'Text', 'Cancel run', ...
     'Enable', 'off', 'FontWeight', 'bold', ...
-    'BackgroundColor', [0.75 0.2 0.2], 'FontColor', [1 1 1]);
+    'BackgroundColor', [0.75 0.2 0.2], 'FontColor', [1 1 1], ...
+    'ButtonPushedFcn', @cancelPressed);
 
 regionROI = [];
+cancelRequested = false;
 presentationStartedTic = [];
 presentationEstimatedSec = NaN;
 refreshEditors();
@@ -317,16 +319,17 @@ end
                 cfg.session.wavesurferSweep = string(detectedSweep);
             end
             fprintf('%s\n', detection.message);
+            cancelRequested = false;
             setPresentationControls(true);
             statusLabel.Text = string(detection.message) + ...
-                " — Presenting; use the red Cancel run control";
+                " — Presenting with PsychoPy; use Cancel run to stop";
             statusLabel.FontColor = [0.75 0.35 0];
             startPresentationTimer();
             drawnow;
-            cancelOptions.enabled = true;
-            cancelOptions.targetBoundsPx = cancelButtonScreenBounds();
+            % PsychoPy presents in a separate process, so this GUI stays
+            % responsive and Cancel run is an ordinary button callback.
             runData = vstim.runProtocol( ...
-                cfg, cancelOptions, @updatePresentationTimer);
+                cfg, @isCancelRequested, @updatePresentationTimer);
             stopPresentationTimer();
             if runData.status.completed
                 statusLabel.Text = "Completed and saved: " + ...
@@ -368,10 +371,20 @@ end
         elapsedLabel.Text = sprintf('Elapsed: %s / %s', ...
             formatClockDuration(elapsedSec), ...
             formatClockDuration(presentationEstimatedSec));
-        % Repaint this property without executing GUI callbacks. This keeps
-        % elapsed time visible during the synchronous Psychtoolbox loop and
-        % cannot trigger cancel/drag/button callbacks.
-        drawnow limitrate nocallbacks
+        drawnow limitrate
+    end
+
+    function requested = isCancelRequested()
+        % A nested-function handle reads the live shared variable; an
+        % anonymous @() cancelRequested would capture its value (false).
+        requested = cancelRequested;
+    end
+
+    function cancelPressed(~, ~)
+        cancelRequested = true;
+        cancelButton.Enable = 'off';
+        statusLabel.Text = 'Cancel requested; stopping presentation...';
+        statusLabel.FontColor = [0.75 0.35 0];
     end
 
     function stopPresentationTimer()
@@ -380,20 +393,6 @@ end
                 string(formatClockDuration(toc(presentationStartedTic)));
         end
         presentationStartedTic = [];
-    end
-
-    function bounds = cancelButtonScreenBounds
-        % getpixelposition(...,true) is relative to the uifigure content.
-        % Convert it to MATLAB root screen coordinates and add a small
-        % tolerance for Windows title-bar and DPI rounding.
-        buttonPosition = getpixelposition(cancelButton,true);
-        figurePosition = fig.Position;
-        paddingPx = 12;
-        left = figurePosition(1) + buttonPosition(1);
-        bottom = figurePosition(2) + buttonPosition(2);
-        bounds = [left-paddingPx, bottom-paddingPx, ...
-            left+buttonPosition(3)+paddingPx, ...
-            bottom+buttonPosition(4)+paddingPx];
     end
 
     function setPresentationControls(isRunning)

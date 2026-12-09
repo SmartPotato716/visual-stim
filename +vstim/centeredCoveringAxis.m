@@ -1,6 +1,6 @@
 function positions = centeredCoveringAxis(limitsDeg, centerDeg, spacingDeg, extentDeg)
 %CENTEREDCOVERINGAXIS Tile outward until stimulus extents cover both edges.
-% The final center may lie just outside a monitor limit; Psychtoolbox clips
+% The final center may lie just outside a monitor limit; the display clips
 % that tile at the window boundary. This avoids untiled edge strips.
 
 arguments

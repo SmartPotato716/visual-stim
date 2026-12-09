@@ -1,11 +1,12 @@
 function geometry = visualGeometry(windowRect, cfg)
 %VISUALGEOMETRY Build linear conversions between nominal degrees and pixels.
 % The calibrated angular limits label the edges of the flat display. No
-% position-dependent tangent correction is applied here; optional
-% Psychtoolbox geometry correction is handled separately by PsychImaging.
+% position-dependent tangent correction is applied here; optional display
+% warping is applied by PsychoPy's Warper (cfg.display.warpMode).
+% windowRect is [left top right bottom] in pixels with a top-left origin.
 
-widthPx = RectWidth(windowRect);
-heightPx = RectHeight(windowRect);
+widthPx = windowRect(3) - windowRect(1);
+heightPx = windowRect(4) - windowRect(2);
 geometry.windowRect = windowRect;
 geometry.centerPx = [mean(windowRect([1 3])), mean(windowRect([2 4]))];
 geometry.pixelsPerCm = [widthPx/cfg.display.monitorWidthCm, ...

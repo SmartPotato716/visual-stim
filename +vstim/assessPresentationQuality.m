@@ -1,5 +1,5 @@
 function quality = assessPresentationQuality(runData)
-%ASSESSPRESENTATIONQUALITY Summarize saved Psychtoolbox presentation timing.
+%ASSESSPRESENTATIONQUALITY Summarize saved presentation timing (flip timestamps).
 % This verifies software scheduling and recorded flip timestamps. It cannot
 % prove that the physical monitor changed luminance; use a photodiode for
 % that independent measurement.

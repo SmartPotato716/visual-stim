@@ -1,5 +1,61 @@
 # Engineering notebook
 
+## 2026-12-02 — NI-DAQmx digital line as an alternative to the Arduino TTL
+
+`sync.device` selects the TTL hardware: `"arduino"` (unchanged; the default
+so older configurations behave as before) or `"nidaq"`, a software-timed
+digital output line written by PsychoPy's Python through `nidaqmx`
+(`sync.nidaqLine`, e.g. `Dev1/port0/line0` on a USB-6001). Timing is the same
+as the Arduino path: the line is written right after the flip that shows a
+trial's first frame and cleared after the next flip, so neither device is
+hardware-locked to the display. The NI line avoids the Arduino's reset on
+port open. After an abnormal stop MATLAB drives the line low through
+`python -m vstim_present ttllow`, so the Data Acquisition Toolbox is not
+required. On the development PC, a single `write(False)` call to a USB-6001
+took 0.035 ms (median of 200); the actual electrical edge latency was not
+measured.
+
+## 2026-12-02 — PsychoPy replaces Psychtoolbox for presentation
+
+Psychtoolbox was removed for licensing reasons; the MATLAB GUI, configuration
+files, sequence generators, `runData` layout and analysis are unchanged.
+`runProtocol` now starts `python -m vstim_present` (PsychoPy's own Python)
+as a child process through `java.lang.ProcessBuilder` and exchanges one-line
+JSON messages with it. The presenter opens the window and measures the
+refresh rate first, because the sequence depends on it; MATLAB then
+generates the sequence and evaluates what `drawStimulus` used to compute per
+frame into a pixel render plan (`buildRenderPlan`), so the stimulus
+geometry still comes from the same MATLAB code. Python only draws, drives the
+Arduino (pyserial, same `a`/`b` protocol) and returns flip timestamps.
+
+Grating semantics were matched to the former shaders: luminance
+`bg + 0.5·c·alpha·sin(2πf·x + φ)` with the smoothstep aperture. PsychoPy's
+phase origin and sign are measured by an installer self-test that reads back rendered pixels; grating protocols
+are refused until it passes. Gratings now require `backgroundGray = 0.5`.
+Inter-stimulus gray is a whole number of refreshes (previously a timed wait
+whose onset landed on the next refresh anyway).
+
+Two pipe details on Windows: `InputStreamReader.ready()` never reported data
+in the child's stdout when called from MATLAB, so `PresenterProcess` reads
+raw bytes gated on `InputStream.available()` and drains to end-of-stream after
+the child exits; and several messages can arrive in one read (e.g. `ready`
+followed immediately by `done` after an early cancel), so unhandled messages
+are kept in a backlog. On the Python side, the stdin command reader must
+not sit in a blocking read of the pipe: while a synchronous `ReadFile` is
+pending, loading some DLLs (numpy's, during `import numpy`) blocks on the
+standard handles, so the real presenter hung before opening its window and
+ignored Cancel. On Windows the reader now polls with `PeekNamedPipe` and
+reads only waiting bytes; a test runs a child process that imports numpy
+with the reader active. A simulated back end with a virtual clock lets
+`tests/runPresentationTests` run every protocol, a dropped refresh, a
+presenter crash and both cancel paths without a display.
+
+Saved configurations migrate on load (GUI schema 3.0.0, installation 2.0.0):
+Windows Psychtoolbox screen n ≥ 1 becomes PsychoPy screen n−1, screen 0
+becomes automatic, and a Psychtoolbox geometry calibration becomes
+`warpMode = "ptb_calibration_unsupported"`, which blocks runs until a
+PsychoPy warp mode is chosen.
+
 ## 2026-11-12 — Inter-stimulus interval accepts a jitter range
 
 `interStimulusSec` for flashed bars and the three Gabor protocols is now a

@@ -1,7 +1,10 @@
 # Adaptive visual stimulation
 
-Readable MATLAB/Psychtoolbox tools for receptive-field mapping during in vivo
-whole-cell recordings. The package provides six configurable protocols:
+Readable MATLAB tools for receptive-field mapping during in vivo whole-cell
+recordings. The MATLAB GUI, configurations, sequence generation, saved files
+and analysis are unchanged; stimuli are drawn by
+[PsychoPy](https://www.psychopy.org) in a separate Python process (see
+[Presentation with PsychoPy](#presentation-with-psychopy)). The package provides six configurable protocols:
 
 1. Bidirectional moving bars
 2. Flashed bars
@@ -19,11 +22,13 @@ cd('C:\path\to\harnett_in_vivo_patch')  % use the actual package folder
 installVisualStim
 ```
 
-If Psychtoolbox is already on MATLAB's path, the installer detects and reuses
-it without showing a folder chooser. Otherwise, it asks the experimenter to
-select the Psychtoolbox folder. It then validates Psychtoolbox, activates the
-bundled in-vivo-patch analysis functions, and configures the monitor, stimulus
-screen, optional Arduino TTL output, and default output directory.
+Install the [PsychoPy standalone release](https://www.psychopy.org/download.html)
+first. The installer finds its `python.exe` (or asks for it; the environment
+variable `VSTIM_PYTHON` overrides the choice), checks that PsychoPy, numpy and
+pyserial import, lists the screens PsychoPy sees, and runs a short rendering
+self-test (below). It then activates the bundled in-vivo-patch analysis
+functions and configures the monitor, stimulus screen, display warping,
+optional Arduino TTL output, and default output directory.
 Settings are saved in the readable file `config/installation.json`.
 
 Display geometry uses head-centered coordinates. The installer asks for the
@@ -45,14 +50,15 @@ tiles may be clipped rather than resized.
 queried before sparse-sequence generation, and one shared pixel side length
 is used for tile width, tile height, and (when locked) center spacing.
 
-Optional display warping uses a Psychtoolbox calibration MAT file through:
-
-```matlab
-PsychImaging('AddTask', 'AllViews', 'GeometryCorrection', calibrationFile)
-```
-
-Select the file during `installVisualStim`, or set
-`geometryCorrectionEnabled` and `geometryCalibrationFile` in the Display tab.
+Optional display warping uses PsychoPy's `Warper`. Set `warpMode` in the
+Display tab (or during `installVisualStim`) to `"none"` (default),
+`"spherical"`, `"cylindrical"` or `"warpfile"` (with `warpFile`, a PsychoPy
+warp file). `warpEyepoint` is the eye position in normalised screen
+coordinates; empty derives it from the monitor's vertical offset.
+Psychtoolbox geometry-calibration MAT files cannot be converted: saved
+configurations that used one load with `warpMode =
+"ptb_calibration_unsupported"`, and runs are refused until another warp mode
+is chosen.
 
 Fast Gabors drift by advancing spatial phase at `temporalFrequencyHz` while
 holding contrast constant. Their Gaussian envelope remains stationary.
@@ -65,7 +71,8 @@ of future MATLAB sessions.
 Both GUIs support 64-bit Windows with MATLAB R2023b. On each Windows
 acquisition computer:
 
-1. Install a Windows-compatible Psychtoolbox release.
+1. Install the PsychoPy standalone release (it includes Python, numpy,
+   pyglet and pyserial).
 2. Keep the package's bundled `vendor/in_vivo_patch` folder intact.
 3. Connect the Arduino and note its `COM` port in Windows Device Manager.
 4. Run `installVisualStim` on that machine rather than copying an installation
@@ -98,7 +105,7 @@ All configuration files live under one hierarchy:
 
 ```text
 config/
-├── installation.json       machine, Psychtoolbox, monitor, and Arduino setup
+├── installation.json       machine, PsychoPy Python, monitor, and Arduino setup
 └── gui/
     ├── default_config.json built-in-default descriptor
     └── *.mat               timestamped experiment configurations
@@ -111,8 +118,22 @@ for the rest of the GUI session. The newest saved configuration is loaded
 automatically when the GUI starts, restoring the last active protocol and all
 of the stored protocol parameters. **Load configuration** selects any saved
 file manually. Older single-protocol configuration files remain supported.
+Configurations saved for the Psychtoolbox version are converted on load:
+Windows screen numbers move to PsychoPy numbering (Psychtoolbox screen 1 →
+PsychoPy screen 0; Psychtoolbox screen 0, the whole desktop, becomes
+automatic) and geometry-correction settings become `warpMode`.
 
 ## Synchronization contract
+
+The TTL output is either an NI-DAQmx digital line (`sync.device = "nidaq"`,
+e.g. a USB-6001's `sync.nidaqLine = "Dev1/port0/line0"`) or an Arduino
+(`sync.device = "arduino"`, the default for older configurations), chosen in
+`installVisualStim` or the GUI's **TTL output** tab. The NI line needs the
+NI-DAQmx driver and the `nidaqmx` package in PsychoPy's Python:
+
+```text
+"C:\Program Files\PsychoPy\python.exe" -m pip install nidaqmx
+```
 
 The Arduino is treated as a stateless serial-to-TTL adapter:
 
@@ -127,10 +148,11 @@ The Arduino is treated as a stateless serial-to-TTL adapter:
   the saved protocol, and reports how many leading/trailing edges it ignored.
 
 WaveSurfer's recorded `Screen` digital input is the authoritative clock for
-aligning stimuli to electrophysiology. Psychtoolbox flip timestamps and the
+aligning stimuli to electrophysiology. PsychoPy flip timestamps and the
 complete generated sequence are also saved for reconstruction and diagnostics.
 
-Classical and inverse stimuli share one Psychtoolbox alpha-aperture texture.
+Classical and inverse stimuli share one alpha aperture (the same smoothstep
+edge the Psychtoolbox version used).
 `diameterDeg` controls the classical patch and `inverseDiameterDeg` controls
 the inverse gray region independently. For the inverse stimulus,
 `inverseDiameterDeg` is the completely gray core; `edgeBlurDeg` starts at
@@ -144,10 +166,9 @@ interval uniformly from that range, reproducibly from `randomSeed`; the
 drawn values are saved per trial in `sequence.trials.interStimulusSec`, and
 the duration estimate uses the range's mean.
 
-On macOS 26, the package records timestamp-derived long-frame diagnostics and
-emits a platform warning. Current Psychtoolbox releases identify macOS 26
-display timing as unreliable; use a supported Windows or Linux stimulus
-computer for experimental data collection when those stalls are present.
+Gray intervals are whole display refreshes: `interStimulusSec` is rounded
+to the nearest multiple of the frame interval. Grating protocols (Gabors and
+inverse stimuli) require `backgroundGray = 0.5`.
 
 ## Saved files
 
@@ -296,9 +317,14 @@ preprocessing, TTL alignment, and RF recovery end to end.
 - `+vstim/defaultConfig.m` — all defaults
 - `+vstim/generateSequence.m` — protocol dispatcher
 - `+vstim/generate*.m` — readable sequence generators
-- `+vstim/runProtocol.m` — shared Psychtoolbox presentation loop
-- `+vstim/drawStimulus.m` — protocol-specific drawing
-- `+vstim/TTLController.m` — safe Arduino control
+- `+vstim/runProtocol.m` — starts the presenter, hands it the plan, saves
+  `runData` and runs presentation QC
+- `+vstim/buildRenderPlan.m` — per-trial pixel geometry for the presenter
+  (what the former `drawStimulus.m` computed each frame)
+- `+vstim/PresenterProcess.m` — the Python child process and its JSON messages
+- `python/vstim_present/` — the PsychoPy presenter: frame loop, drawing,
+  Arduino TTL (pyserial), rendering self-test, and a simulated back end for
+  tests
 - `+vstim/buildTrialInspection.m` — generic Vm/trial QC data for any protocol
 - `+vstim/analyzeMovingBarInspection.m`, `+vstim/analyzeGaborMapInspection.m`
   — raster/PSTH and spatial-PSTH evidence behind the moving-bar/Gabor RF fit
@@ -308,47 +334,48 @@ preprocessing, TTL alignment, and RF recovery end to end.
 - `vendor/in_vivo_patch/` — unchanged copied WaveSurfer loading and standard
   preprocessing functions, including platform-specific scaling MEX files
 
-The sequence generators do not require Psychtoolbox and can be tested on an
-analysis computer.
+The sequence generators and analysis do not require PsychoPy and can be run
+on an analysis computer. `tests/runPresentationTests` runs every protocol
+end to end against the simulated presenter (no display needed); the Python
+unit tests run with `python -m unittest discover -s tests` in `python/`.
 
-### Windows keyboard-access fallback
+## Presentation with PsychoPy
 
-If the initial Psychtoolbox keyboard check fails on Windows, the error is
-suppressed and stimulus startup still tries the asynchronous keyboard queue.
-If that fails, it retries `KbCheck` after the display has initialized. Escape
-remains available whenever either runtime method succeeds. Keyboard input is
-disabled only when both runtime methods fail; that state is recorded as
-`runData.display.keyboardInputMode = "disabled_unavailable"`. Keyboard
-permission failures on macOS remain fatal because they are normally resolved
-by granting MATLAB Input Monitoring access.
+Psychtoolbox was replaced by PsychoPy for licensing reasons. MATLAB still owns
+the GUI, configurations, sequence generation and saved `runData`; for each run
+it starts `python -m vstim_present present` with PsychoPy's Python and talks to
+it over stdin/stdout:
 
-Keyboard MEX errors that occur after presentation has started are handled the
-same way: the queue falls back to polling, and polling failure disables only
-keyboard input. Errors from `Screen`, `GetSecs`, or `WaitSecs` remain fatal
-because those components are required for valid visual timing.
+1. Python opens the fullscreen window on the configured screen, measures the
+   refresh rate, and reports it (`ready`).
+2. MATLAB generates the sequence for that refresh rate, converts it to a pixel
+   render plan (`buildRenderPlan`), and sends it (`go`).
+3. Python presents it, raises and lowers the Arduino TTL around each
+   stimulus, reports progress, and writes the flip timestamps to a result
+   file (`done`). MATLAB merges them into the same `runData.presentation`
+   table as before.
 
-Package startup also corrects the path layout used by older Windows
-Psychtoolbox releases: the platform-specific `MatlabWindowsFilesR2007a`
-directory is promoted ahead of `PsychBasic`, preventing placeholder files
-such as `Screen.m` from shadowing `Screen.mexw64`.
+The end of the presenter's stderr (PsychoPy warnings, tracebacks) is saved
+in `runData.display.presenterLog` and attached to errors.
 
-During presentation, **Cancel run** provides a PsychHID-independent abort
-control. The presentation loop checks for a new mouse press through the
-working `Screen` MEX at 20 Hz; it does not service MATLAB GUI callbacks or
-redraw the GUI inside the timing-critical loop. A press cancels only when the
-pointer is within the red **Cancel run** button, so dragging or clicking
-elsewhere in the GUI does not abort the run. Cancellation marks the run as
-aborted, forces the Arduino TTL low, closes the Psychtoolbox window, and saves
-the partial run log. The GUI must remain visible on a display that is not
-covered by the fullscreen stimulus. GUI-launched runs skip all PsychHID,
-`KbCheck`, `KbName`, and keyboard-queue initialization so a dysfunctional
-keyboard subsystem cannot block stimulus startup. Direct script calls to
-`vstim.runProtocol(cfg)` without GUI mouse cancellation retain the optional
-Escape-key path.
+**Rendering self-test.** `installVisualStim` draws reference rectangles and
+gratings off-screen and compares their pixels with the formulas the
+Psychtoolbox version used, which also measures PsychoPy's grating-phase
+convention (and hence drift direction) on that computer. Grating protocols
+refuse to run until the self-test has passed; bars and sparse noise do not
+need it. Repeat it with `installVisualStim` after updating PsychoPy or the
+graphics driver.
+
+**Cancelling.** **Cancel run** in the GUI sends a cancel command; the
+presenter stops after the current refresh, forces the TTL low, closes its
+window, and MATLAB saves the partial run as aborted. Escape in the stimulus
+window does the same. If MATLAB stops talking to the presenter (its stdin
+closes), the presenter also stops with the TTL low. The GUI must remain
+visible on a display that is not covered by the fullscreen stimulus.
 
 Every saved run includes `runData.display.presentationQuality`, with a
 `PASS`, `WARN`, or `INCOMPLETE` verdict based on expected versus presented
-frames, Psychtoolbox missed deadlines, long frame intervals, estimated
+frames, missed refreshes, long frame intervals, estimated
 dropped refreshes, and inter-stimulus timing. Recalculate or inspect it with:
 
 ```matlab

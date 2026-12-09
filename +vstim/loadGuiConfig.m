@@ -33,6 +33,17 @@ if isfield(s.guiConfig,'platform') && ...
         string(s.guiConfig.platform),string(computer))
 end
 cfg = s.guiConfig.cfg;
+schemaVersion = "1.0.0";
+if isfield(s.guiConfig,'schemaVersion')
+    schemaVersion = string(s.guiConfig.schemaVersion);
+end
+% Schema 3 introduced the PsychoPy presenter. Earlier files store
+% Psychtoolbox screen numbers and geometry-correction settings.
+cfg.display = vstim.migrateDisplaySettings(cfg.display);
+if majorVersion(schemaVersion) < 3 && isfield(cfg.display,'screenNumber')
+    cfg.display.screenNumber = ...
+        vstim.psychtoolboxToPsychoPyScreen(cfg.display.screenNumber);
+end
 if ispc && ~isfield(s.guiConfig,'platform') && ...
         (startsWith(string(cfg.sync.port),"/") || ...
         startsWith(string(cfg.session.outputDirectory),"/"))
@@ -49,6 +60,13 @@ for i = 1:numel(displayFields)
     name = displayFields{i};
     if ~isfield(cfg.display,name)
         cfg.display.(name) = currentDefaults.display.(name);
+    end
+end
+syncFields = fieldnames(currentDefaults.sync);
+for i = 1:numel(syncFields)
+    name = syncFields{i};
+    if ~isfield(cfg.sync,name)       % e.g. device/nidaqLine (Arduino default)
+        cfg.sync.(name) = currentDefaults.sync.(name);
     end
 end
 sessionFields = fieldnames(currentDefaults.session);
@@ -146,17 +164,20 @@ if isfield(s.guiConfig,'protocolConfigs')
         if string(savedCfg.protocol) == cfg.protocol
             protocolConfigs.(names{i}) = cfg;
         else
-            protocolConfigs.(names{i}) = migrateSavedConfig(savedCfg, filename);
+            protocolConfigs.(names{i}) = migrateSavedConfig( ...
+                savedCfg, filename, schemaVersion);
         end
     end
 end
 protocolConfigs.(vstim.protocolConfigKey(cfg.protocol)) = cfg;
 end
 
-function cfg = migrateSavedConfig(savedCfg, sourceFilename)
-% Reuse the public version-1 migration path for each stored protocol.
+function cfg = migrateSavedConfig(savedCfg, sourceFilename, schemaVersion)
+% Reuse the public single-configuration migration path for each stored
+% protocol, keeping the source file's schema version so version-dependent
+% migrations run exactly once.
 
-guiConfig.schemaVersion = "1.0.0";
+guiConfig.schemaVersion = schemaVersion;
 guiConfig.platform = string(computer);
 guiConfig.cfg = savedCfg;
 temporaryFile = [tempname '.mat'];
@@ -172,5 +193,12 @@ end
 function deleteIfPresent(filename)
 if isfile(filename)
     delete(filename)
+end
+end
+
+function major = majorVersion(versionText)
+major = str2double(extractBefore(string(versionText) + ".", "."));
+if ~isfinite(major)
+    major = 1;
 end
 end

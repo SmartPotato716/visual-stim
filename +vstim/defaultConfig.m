@@ -26,14 +26,26 @@ cfg.display.monitorHorizontalDistanceCm = 9;
 cfg.display.monitorForwardDistanceCm = 9;
 cfg.display.azimuthLimitsDeg = atand([-52.7/2, 52.7/2] / 9);
 cfg.display.elevationLimitsDeg = atand([-29.6/2, 29.6/2] / 9);
+% skipSyncTests=true accepts an unstable PsychoPy refresh-rate measurement
+% (testing only). screenNumber is PsychoPy's 0-based screen index; empty
+% means the last screen.
 cfg.display.skipSyncTests = false;
-cfg.display.geometryCorrectionEnabled = false;
-cfg.display.geometryCalibrationFile = "";
+% Optional PsychoPy display warping: "none", "spherical", "cylindrical" or
+% "warpfile" (warpFile = a PsychoPy warp file). warpEyepoint is the
+% normalized [x y] screen position nearest the eye (origin bottom-left);
+% empty derives it from the monitor geometry.
+cfg.display.warpMode = "none";
+cfg.display.warpFile = "";
+cfg.display.warpEyepoint = [];
 cfg.display.preRunBlankSec = 2;
 cfg.display.postRunBlankSec = 2;
 
 % Arduino serial-to-TTL adapter.
 cfg.sync.enabled = true;
+% TTL output hardware: "arduino" (serial port, 'a' high / 'b' low) or
+% "nidaq" (an NI-DAQmx digital line such as a USB-6001's Dev1/port0/line0).
+cfg.sync.device = "arduino";
+cfg.sync.nidaqLine = "Dev1/port0/line0";
 cfg.sync.port = "COM9";
 cfg.sync.baudRate = 128000;
 cfg.sync.highCommand = 'a';
@@ -222,6 +234,7 @@ if isfield(installation, 'display')
         cfg.display.(names{i}) = value;
     end
 end
+cfg.display = vstim.migrateDisplaySettings(cfg.display);
 if isfield(installation, 'sync')
     names = fieldnames(installation.sync);
     for i = 1:numel(names)

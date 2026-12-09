@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>visual-stim — code structure &amp; function map</title>
+<style>
+:root{
+  --bg:#fbfaf8; --panel:#ffffff; --ink:#1d1f23; --muted:#5d636e; --faint:#8b919b;
+  --line:#e3e1dc; --soft:#f3f1ed; --accent:#2f5fb3; --accent-soft:#e8eefa;
+  --stim:#2f7a5b; --stim-soft:#e6f2ec; --ana:#7a4bb0; --ana-soft:#f0eaf8;
+  --io:#a8641c; --io-soft:#faf0e3; --warn:#9a5b00; --warn-soft:#fdf3e1;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#16181c; --panel:#1e2126; --ink:#e7e9ec; --muted:#a5abb5; --faint:#7d838d;
+    --line:#2f333a; --soft:#252930; --accent:#7ea6ec; --accent-soft:#223050;
+    --stim:#6cc39d; --stim-soft:#1c3329; --ana:#b896e6; --ana-soft:#2c2340;
+    --io:#e0a25c; --io-soft:#3a2b1a; --warn:#e8b45c; --warn-soft:#382a12;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+code,.mono{font-family:var(--mono);font-size:.86em}
+code{background:var(--soft);padding:.05em .35em;border-radius:4px}
+.layout{display:grid;grid-template-columns:230px minmax(0,1fr);max-width:1320px;margin:0 auto}
+nav.toc{position:sticky;top:0;height:100vh;overflow:auto;padding:28px 18px 28px 24px;border-right:1px solid var(--line);font-size:13.5px}
+nav.toc .brand{font-weight:700;font-size:15px;margin-bottom:2px}
+nav.toc .sub{color:var(--faint);font-size:12px;margin-bottom:18px}
+nav.toc a{display:block;color:var(--muted);padding:4px 8px;border-radius:6px}
+nav.toc a:hover{background:var(--soft);color:var(--ink);text-decoration:none}
+main{padding:36px 44px 80px;min-width:0}
+header.hero h1{font-size:28px;margin:0 0 6px;letter-spacing:-.01em}
+header.hero p.lede{color:var(--muted);font-size:16.5px;max-width:820px;margin:0 0 18px}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 8px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:120px}
+.stat b{display:block;font-size:20px} .stat span{color:var(--muted);font-size:12.5px}
+section{margin-top:52px}
+section > h2{font-size:21px;margin:0 0 4px;letter-spacing:-.01em}
+section > .kicker{color:var(--muted);margin:0 0 18px;max-width:860px}
+h3{font-size:16px;margin:26px 0 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:1000px){.layout{grid-template-columns:1fr} nav.toc{display:none} main{padding:24px 18px} .grid2{grid-template-columns:1fr}}
+
+/* end-to-end flow */
+.flow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;align-items:stretch}
+.step{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 14px 12px;margin-right:22px}
+.step:not(:last-child)::after{content:"";position:absolute;right:-19px;top:50%;width:14px;height:14px;border-top:2px solid var(--faint);border-right:2px solid var(--faint);transform:translateY(-50%) rotate(45deg)}
+.step .n{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.step h4{margin:2px 0 6px;font-size:15px}
+.step p{margin:0;color:var(--muted);font-size:13px}
+.step.stim .n{color:var(--stim)} .step.ana .n{color:var(--ana)} .step.io .n{color:var(--io)}
+.step.stim{border-top:3px solid var(--stim)} .step.ana{border-top:3px solid var(--ana)} .step.io{border-top:3px solid var(--io)}
+@media (max-width:1000px){.flow{grid-template-columns:1fr}.step{margin:0 0 22px}.step:not(:last-child)::after{right:50%;top:auto;bottom:-17px;transform:translateX(50%) rotate(135deg)}}
+
+/* the two-halves bridge */
+.bridge{display:grid;grid-template-columns:1fr 230px 1fr;gap:14px;align-items:center;margin-top:18px}
+.half{border-radius:12px;padding:14px 16px;border:1px solid var(--line);background:var(--panel)}
+.half.stim{box-shadow:inset 4px 0 0 var(--stim)} .half.ana{box-shadow:inset 4px 0 0 var(--ana)}
+.half h4{margin:0 0 4px} .half ul{margin:4px 0 0;padding-left:18px;color:var(--muted);font-size:13.5px}
+.files{display:flex;flex-direction:column;gap:8px}
+.file{background:var(--io-soft);border:1px dashed var(--io);border-radius:10px;padding:8px 10px;font-size:12.5px;text-align:center}
+.file b{display:block;font-family:var(--mono);font-size:12.5px;color:var(--io)}
+@media (max-width:1000px){.bridge{grid-template-columns:1fr}}
+
+/* call trees */
+ul.tree,ul.tree ul{list-style:none;margin:0;padding-left:20px}
+ul.tree{padding-left:0}
+ul.tree li{position:relative;padding:3px 0 3px 18px}
+ul.tree ul li::before{content:"";position:absolute;left:0;top:0;bottom:0;border-left:1.5px solid var(--line)}
+ul.tree ul li:last-child::before{bottom:auto;height:15px}
+ul.tree ul li::after{content:"";position:absolute;left:0;top:15px;width:13px;border-top:1.5px solid var(--line)}
+ul.tree > li{padding-left:0}
+.note{color:var(--muted);font-size:13px}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;margin-left:6px;vertical-align:1px}
+.tag.stim{background:var(--stim-soft);color:var(--stim)} .tag.ana{background:var(--ana-soft);color:var(--ana)}
+.tag.io{background:var(--io-soft);color:var(--io)} .tag.vend{background:var(--soft);color:var(--muted)}
+.tag.warn{background:var(--warn-soft);color:var(--warn)}
+code.fn{background:var(--accent-soft);color:var(--accent);cursor:pointer}
+code.fn:hover{text-decoration:underline}
+
+/* pipeline */
+.pipe{display:flex;flex-direction:column;gap:0}
+.stage{display:grid;grid-template-columns:170px 1fr;gap:16px;padding:14px 0;border-top:1px solid var(--line)}
+.stage:first-child{border-top:0}
+.stage .lbl{font-weight:650}
+.stage .lbl small{display:block;color:var(--faint);font-weight:400;font-size:12px}
+.stage .body{color:var(--ink);font-size:14px}
+.stage .body ul{margin:4px 0 0;padding-left:18px}
+@media (max-width:700px){.stage{grid-template-columns:1fr;gap:4px}}
+
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:650;background:var(--soft)}
+tbody tr:hover{background:var(--soft)}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.tablewrap table tr:last-child td{border-bottom:0}
+
+pre.dir{font-family:var(--mono);font-size:12.8px;line-height:1.55;margin:0;overflow-x:auto;white-space:pre}
+pre.dir .c{color:var(--faint)}
+pre.dir .d{color:var(--accent);font-weight:600}
+
+.callout{border-radius:10px;padding:12px 16px;margin:10px 0;font-size:14px}
+.callout.warn{background:var(--warn-soft);border-left:4px solid var(--warn)}
+.callout.info{background:var(--accent-soft);border-left:4px solid var(--accent)}
+.callout b{display:block;margin-bottom:2px}
+
+/* function reference */
+.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;position:sticky;top:0;background:var(--bg);padding:10px 0;z-index:2}
+.controls input{flex:1 1 260px;font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:12.5px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);cursor:pointer;user-select:none}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.catblock h3{display:flex;align-items:baseline;gap:8px}
+.catblock h3 .count{color:var(--faint);font-weight:400;font-size:13px}
+.fncards{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:12px}
+.fncard{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;scroll-margin-top:80px;transition:box-shadow .3s}
+.fncard.flash{box-shadow:0 0 0 3px var(--accent)}
+.fncard .top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.fncard .nm{font-family:var(--mono);font-weight:700;font-size:13.5px;word-break:break-all}
+.fncard .meta{color:var(--faint);font-size:11.5px;white-space:nowrap}
+.fncard .path{color:var(--faint);font-family:var(--mono);font-size:11.5px}
+.fncard .sig{font-family:var(--mono);font-size:11.8px;color:var(--muted);background:var(--soft);border-radius:6px;padding:5px 8px;margin:6px 0;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
+.fncard .doc{font-size:13.2px;margin:4px 0 6px}
+.fncard .rel{font-size:12px;color:var(--muted);margin-top:4px}
+.fncard .rel b{font-weight:600;color:var(--ink);margin-right:4px}
+.fncard .rel a{font-family:var(--mono);margin-right:6px;white-space:nowrap}
+.fncard .none{color:var(--faint);font-style:italic}
+.empty{color:var(--muted);padding:20px;text-align:center}
+footer{margin-top:60px;color:var(--faint);font-size:12.5px;border-top:1px solid var(--line);padding-top:14px}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc">
+  <div class="brand">visual-stim</div>
+  <div class="sub">Code structure &amp; function map</div>
+  <a href="#overview">Overview</a>
+  <a href="#workflow">End-to-end workflow</a>
+  <a href="#layout">Repository layout</a>
+  <a href="#stim">Stimulus side</a>
+  <a href="#protocols">The six protocols</a>
+  <a href="#sync">Synchronization</a>
+  <a href="#analysis">Analysis pipeline</a>
+  <a href="#stats">Fits, uncertainty &amp; gates</a>
+  <a href="#data">Data structures</a>
+  <a href="#tests">Tests &amp; simulated data</a>
+  <a href="#notes">Observations</a>
+  <a href="#reference">Function reference</a>
+</nav>
+
+<main>
+<header class="hero" id="overview">
+  <h1>visual-stim: code structure &amp; function map</h1>
+  <p class="lede">A MATLAB package (with a PsychoPy presenter) for mapping visual receptive fields (RFs) during in vivo whole-cell recordings.
+  One GUI presents the stimuli and drives an Arduino TTL line that WaveSurfer records. A second GUI pairs each saved
+  stimulus run with its WaveSurfer recording, detects spikes, estimates an RF center with uncertainty, and combines runs into a per-cell consensus RF.</p>
+  <div class="stats">
+    <div class="stat"><b>106</b><span>MATLAB files</span></div>
+    <div class="stat"><b>10,873</b><span>lines of MATLAB</span></div>
+    <div class="stat"><b>6</b><span>stimulus protocols</span></div>
+    <div class="stat"><b>5</b><span>with quick RF analysis</span></div>
+    <div class="stat"><b>2</b><span>GUIs (stimulus, analysis)</span></div>
+  </div>
+  <p class="note">Every name shown as <code class="fn">likeThis</code> links to its entry in the <a href="#reference">function reference</a>, where you can see its signature, its documentation, and what it calls and is called by. The reference is generated from the source.</p>
+</header>
+
+<section id="workflow">
+  <h2>End-to-end workflow</h2>
+  <p class="kicker">The package has two halves that are linked only through files on disk. That is why the analysis computer does not need PsychoPy, and the sequence generators can be tested without display hardware.</p>
+  <div class="flow">
+    <div class="step io"><div class="n">1 · Setup</div><h4>Install once per machine</h4>
+      <p><code class="fn">installVisualStim</code> finds PsychoPy&#8217;s Python, runs a rendering self-test, measures the monitor geometry, sets the Arduino port and writes <code>config/installation.json</code>.</p></div>
+    <div class="step stim"><div class="n">2 · Configure</div><h4>VisualStimGUI</h4>
+      <p>Pick a protocol, edit parameters in a table, preview stimulus locations and estimated duration, and save or load configurations.</p></div>
+    <div class="step stim"><div class="n">3 · Present</div><h4>runProtocol</h4>
+      <p>Starts the PsychoPy presenter, generates the seeded, balanced sequence for its measured refresh rate, has it drawn and the TTL pulsed on each trial onset, and saves <code>runData</code>.</p></div>
+    <div class="step ana"><div class="n">4 · Analyze each run</div><h4>VisualAnalysisGUI</h4>
+      <p>Loads the H5, preprocesses the voltage, aligns TTL edges to trials, then fits an RF with a bootstrap confidence interval and quality gates.</p></div>
+    <div class="step ana"><div class="n">5 · Combine</div><h4>Consensus RF</h4>
+      <p><code class="fn">consensusReceptiveField</code> combines runs by covariance weighting, first within each protocol family and then across families.</p></div>
+  </div>
+
+  <div class="bridge">
+    <div class="half stim"><h4>Stimulus computer</h4>
+      <ul><li>PsychoPy window in a Python child process (fullscreen, optional Warper)</li><li>Arduino serial→TTL adapter</li><li>The GUI stays on a second display for <b>Cancel run</b></li></ul></div>
+    <div class="files">
+      <div class="file"><b>*_visual_stim_*.mat</b>runData: params, sequence, flip times</div>
+      <div class="file"><b>WaveSurfer *.h5</b>Vm plus the <i>Screen</i> TTL channel</div>
+      <div class="file"><b>*_cell_rf_session.mat</b>analysis session plus consensus</div>
+    </div>
+    <div class="half ana"><h4>Analysis (any computer)</h4>
+      <ul><li>Vendored <code>in_vivo_patch</code> loader and preprocessing</li><li>No PsychoPy needed</li><li>Session paths are rebased when the files move</li></ul></div>
+  </div>
+</section>
+
+<section id="layout">
+  <h2>Repository layout</h2>
+  <p class="kicker">Almost all logic lives in the <code>+vstim</code> MATLAB package, which you call as <code>vstim.functionName</code>. The two GUIs at the root are plain programmatic functions, not App Designer binaries, so every callback can be read in the source.</p>
+  <div class="card"><pre class="dir"><span class="d">visual-stim/</span>
+├── VisualStimGUI.m                 <span class="c"># stimulus GUI: protocol tabs, parameter table, preview, run/cancel</span>
+├── VisualAnalysisGUI.m             <span class="c"># analysis GUI: cell workspace, per-run options, views, consensus (largest file)</span>
+├── installVisualStim.m             <span class="c"># first-run setup → config/installation.json</span>
+├── setupVisualStim.m               <span class="c"># restore paths each session if the MATLAB path could not be saved</span>
+├── checkVisualStimCompatibility.m  <span class="c"># read-only preflight (MATLAB, Java, PsychoPy, pyserial, screens, MEX)</span>
+├── scaledDoubleAnalogDataFromRawMexAppleSilicon.m  <span class="c"># shim to the Apple-silicon WaveSurfer scaling MEX</span>
+├── <span class="d">+vstim/</span>                         <span class="c"># package functions + PresenterProcess class (see reference)</span>
+├── <span class="d">python/vstim_present/</span>          <span class="c"># PsychoPy presenter: frame loop, drawing, TTL, self-test, simulated back end</span>
+│   ├── session.py, channel.py      <span class="c"># run handshake; JSON lines over stdin/stdout</span>
+│   ├── presenter.py                <span class="c"># warm-up, blanks, trial loop, TTL timing, flip timestamps</span>
+│   ├── backend_psychopy.py         <span class="c"># Window, Rect/GratingStim, Warper, Escape key</span>
+│   ├── backend_simulated.py        <span class="c"># virtual clock for tests (no display)</span>
+│   └── plan.py, ttl.py, selftest.py, environment.py
+├── <span class="d">config/</span>
+│   ├── config.json
+│   ├── installation.json           <span class="c"># machine-specific, written by the installer</span>
+│   └── <span class="d">gui/</span>  default_config.json, timestamped *.mat experiment configs
+├── <span class="d">vendor/in_vivo_patch/toolbox/</span>    <span class="c"># unchanged copy of the lab's loader, preprocessing and spike detection</span>
+│   ├── <span class="d">io/</span>          loadws.m, ws/loadDataFile.m, scaling MEX for Windows, Linux and macOS ARM
+│   ├── <span class="d">preprocess/</span>  preprocess.m, removeSpikes.m
+│   ├── <span class="d">detect/</span>      getSpikes.m, getThresholds.m, extractPlateausBetter.m
+│   ├── <span class="d">filter/</span>      filterVmPSPs.m, filterVmPlateaus.m
+│   ├── <span class="d">quant/</span>       getVmMode.m
+│   └── <span class="d">utilities/</span>   adjustVoltage.m, matchThresholdsToPeaks.m, loadCropTable.m, validateDataset.m
+├── <span class="d">tests/</span>                          <span class="c"># script-style tests and simulated-dataset generator/validator</span>
+├── <span class="d">test_data/simulated_rf/</span>         <span class="c"># 5 paired runData MAT + H5 files for one synthetic cell (RF at +5°, −5°)</span>
+├── <span class="d">saved_stim_parameters/</span>          <span class="c"># placeholder (.gitkeep)</span>
+├── <span class="d">docs/</span>notebook.md                <span class="c"># dated engineering notebook (design decisions and their reasons)</span>
+└── README.md</pre></div>
+</section>
+
+<section id="stim">
+  <h2>Stimulus side: configure, generate, present</h2>
+  <p class="kicker">A configuration is one plain MATLAB struct (<code>cfg</code>) with shared sections (display, TTL, session, analysis) and a protocol-specific section. Everything downstream is a pure function of <code>cfg</code> plus the measured frame rate. The random seed is set once in <code class="fn">generateSequence</code>, so the trial order and the jittered intervals can be reproduced.</p>
+  <div class="grid2">
+    <div class="card">
+      <h3 style="margin-top:0">Call tree from <code class="fn">VisualStimGUI</code></h3>
+      <ul class="tree">
+        <li><code class="fn">VisualStimGUI</code>
+          <ul>
+            <li><b>Configuration</b> <span class="tag io">cfg</span>
+              <ul>
+                <li><code class="fn">defaultConfig</code> → <code class="fn">loadInstallationConfig</code>, <code class="fn">normalizeDisplayGeometry</code></li>
+                <li><code class="fn">loadLatestGuiConfig</code> → <code class="fn">loadGuiConfig</code> → <code class="fn">validateConfig</code>, <code class="fn">clampMappingRegion</code></li>
+                <li><code class="fn">saveGuiConfig</code> (MAT, all protocols at once) · <code class="fn">configDirectory</code> · <code class="fn">protocolConfigKey</code></li>
+                <li><code class="fn">structToTableData</code> / <code class="fn">tableDataToStruct</code> / <code class="fn">valueToText</code>: struct ↔ editable table rows</li>
+              </ul></li>
+            <li><b>Preview</b>
+              <ul>
+                <li><code class="fn">estimateDuration</code>: fast estimate that skips building the sequence</li>
+                <li><code class="fn">generateSequence</code> → <code class="fn">previewSequence</code>: monitor, target region and stimulus locations</li>
+                <li><code class="fn">detectLatestWaveSurferFile</code>: newest H5 in today's <code>yyyyMMdd</code> folder</li>
+              </ul></li>
+            <li><b>Run</b> → <code class="fn">runProtocol</code> <span class="tag stim">PsychoPy</span></li>
+          </ul></li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">Inside <code class="fn">runProtocol</code></h3>
+      <ul class="tree">
+        <li><code class="fn">runProtocol</code>(cfg, cancelRequestedFcn, progressFcn)
+          <ul>
+            <li><code class="fn">validateConfig</code>, <code class="fn">normalizeDisplayGeometry</code>, <code class="fn">checkPresentationSupport</code></li>
+            <li><code class="fn">PresenterProcess</code> starts <code>python -m vstim_present present</code>; it opens the window (optional Warper), measures the refresh and reports <code>ready</code></li>
+            <li><code class="fn">generateSequence</code> using the measured refresh rate</li>
+            <li><code class="fn">buildRenderPlan</code>: pixel geometry per trial (<code class="fn">visualGeometry</code>, <code class="fn">barRectanglePx</code>, <code class="fn">polarityColor</code>, <code class="fn">circularApertureGeometry</code>, <code class="fn">circularCoreApertureGeometry</code>) → <code>plan.json</code> → <code>go</code></li>
+            <li><b>In Python:</b> open the Arduino port (pyserial) and force the line low; warm up each rendering path, then hold a gray baseline</li>
+                        <li><b>Trial loop (Python):</b> draw → flip → TTL high for the first displayed frame → record flip times; MATLAB meanwhile services the GUI and sends <code>cancel</code> when <b>Cancel run</b> is pressed</li>
+            <li>Always: TTL low (<code class="fn">forceTtlLow</code> if the presenter could not), close the window, merge the result file, compute <code class="fn">assessPresentationQuality</code>, and save to <code class="fn">stimulusRunFilename</code></li>
+          </ul></li>
+      </ul>
+      <p class="note">Messages are single JSON lines prefixed <code>@@VSTIM</code> on the presenter&#8217;s stdout; commands go to its stdin. If MATLAB disappears the presenter sees stdin close and stops with the TTL low. Escape in the stimulus window also cancels.</p>
+    </div>
+  </div>
+
+  <h3>Geometry helpers</h3>
+  <p class="note" style="max-width:860px">Monitor geometry is measured in centimetres: eye-to-centre distance and horizontal and vertical offsets. <code class="fn">normalizeDisplayGeometry</code> derives the azimuth and elevation centre and the edge limits from those measurements, so the angular fields are outputs and never independent inputs. Position axes then tile outward from the monitor centre:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Helper</th><th>Role</th><th>Used by</th></tr></thead>
+    <tbody>
+      <tr><td><code class="fn">mappingLimits</code></td><td>Selected target rectangle, or the full display</td><td>generators, drawing, preview, validation</td></tr>
+      <tr><td><code class="fn">regionAxis</code> → <code class="fn">constantDegreeAxis</code></td><td>Evenly spaced angular centres covering an interval</td><td>flashed bars, Gabor tiling, duration estimate</td></tr>
+      <tr><td><code class="fn">monitorAxis</code> → <code class="fn">constantPhysicalAxis</code></td><td>Tiles of constant physical (pixel) size across the screen, so sparse-noise tiles keep one size everywhere</td><td>sparse noise</td></tr>
+      <tr><td><code class="fn">gridCoordinates</code>, <code class="fn">gridFromAxes</code></td><td>Expand axes into a list of (azimuth, elevation) locations</td><td>sparse noise, Gabor tiling</td></tr>
+      <tr><td><code class="fn">sampleInterStimulusSec</code></td><td>Per-trial ISI drawn uniformly from <code>[min max]</code>; equal endpoints mean a fixed ISI and no random draw</td><td>flashed bars, all three Gabor generators</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="protocols">
+  <h2>The six protocols</h2>
+  <p class="kicker"><code class="fn">generateSequence</code> and <code class="fn">analyzeSpikeReceptiveField</code> each dispatch on the protocol name string. This table shows both sides together.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Protocol</th><th>Generator</th><th>Stimulus</th><th>Analyzer</th><th>How the RF is estimated</th></tr></thead>
+    <tbody>
+      <tr><td><b>Moving bars</b></td><td><code class="fn">generateMovingBars</code></td><td>Randomized, balanced bar sweeps in both directions along azimuth and elevation</td>
+          <td><code class="fn">analyzeMovingBarsSpikes</code><br><code class="fn">movingBarSpikePositions</code></td>
+          <td>Each spike is mapped to the bar position using the saved per-frame flip times (falling back to frame index × IFI in older files). The latency is the one that makes the two opposite sweep directions agree best. A 1-D Gaussian is then fitted on each axis.</td></tr>
+      <tr><td><b>Flashed bars</b></td><td><code class="fn">generateFlashedBars</code></td><td>Randomized, balanced flashed bars with ON/OFF polarity and jittered ISI</td>
+          <td><code class="fn">analyzeFlashedBarsSpikes</code></td>
+          <td>Evoked spike rate (response window minus baseline window) for each position, giving one profile per axis. The ON and OFF channels are combined by magnitude so they cannot cancel each other. A 1-D Gaussian is fitted on each axis.</td></tr>
+      <tr><td><b>Sparse noise</b></td><td><code class="fn">generateSparseNoise</code></td><td>Locally sparse patterns of several tiles. A greedy generator balances location and polarity counts while enforcing spatial and temporal exclusion zones.</td>
+          <td><code class="fn">analyzeSparseNoiseSpikes</code></td>
+          <td>Lagged ridge regression of binned spike rates on the stimulus. The lag is chosen by cross-validated correlation, only rate increases count, and a 2-D Gaussian is fitted to the map.</td></tr>
+      <tr><td><b>Fast Gabor tiling</b></td><td><code class="fn">generateGaborTiling</code></td><td>Drifting circular gratings tiled across the display. The spatial phase advances at the temporal frequency while the envelope stays fixed.</td>
+          <td rowspan="2"><code class="fn">analyzeGaborMapSpikes</code></td>
+          <td rowspan="2">Spike-count map with orientations pooled (orientation preference is deliberately not estimated), then a 2-D Gaussian fit. Both Gabor protocols belong to one family in the consensus.</td></tr>
+      <tr><td><b>Targeted Gabor grid</b></td><td><code class="fn">generateTargetedGaborGrid</code></td><td>Square lattice centred on a chosen degree location. Defaults: 6 orientations, 30 repetitions per condition.</td></tr>
+      <tr><td><b>Gabor + inverse stimuli</b></td><td><code class="fn">generateGaborInverse</code></td><td>Balanced classical, inverse (gray core) and full-field gratings that share one smoothstep alpha aperture</td>
+          <td><span class="tag vend">offline only</span></td><td>Deliberately not analyzed here; the quick analysis raises <code>vstim:ProtocolNotAnalyzed</code>.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="sync">
+  <h2>Synchronization contract</h2>
+  <p class="kicker">The Arduino is a stateless serial-to-TTL adapter: sending <code>a</code> sets the line high and <code>b</code> sets it low (sent by the Python presenter through pyserial). WaveSurfer's recorded <i>Screen</i> digital channel is the master clock for the electrophysiology.</p>
+  <div class="grid2">
+    <div class="card">
+      <h3 style="margin-top:0">At presentation</h3>
+      <ul>
+        <li>Every run starts and ends with the line low, including after an abort or error.</li>
+        <li><code class="fn">generateSequence</code> sets <code>ttlMode = "onset_frame_pulse"</code> for <b>every</b> protocol: the line is high for exactly the first displayed frame of each trial or pattern.</li>
+        <li>PsychoPy flip timestamps and the TTL-high times are saved in <code>runData.presentation</code> for reconstruction.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">At analysis: <code class="fn">alignRecordedStimuli</code></h3>
+      <ul>
+        <li>Finds rising and falling edges on <code>data.di.screen</code>.</li>
+        <li>Does not assume that the first edge is trial 1, because opening the serial port can reset the Arduino and produce spurious edges. It scores every contiguous block of edges against the planned onset intervals and pulse widths, keeps the best block, and reports the ignored leading and trailing edges.</li>
+        <li>For moving bars, position within a sweep comes from the saved flip times relative to the TTL, <i>never</i> from the spacing between TTL pulses.</li>
+        <li>Legacy files recorded in <code>"epoch"</code> mode are still accepted.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="analysis">
+  <h2>Analysis pipeline (per run)</h2>
+  <p class="kicker"><code class="fn">VisualAnalysisGUI</code> is a cell workspace that accumulates runs. Each run keeps its own pairing of runData and H5, its own analysis options and its own cached result. Editing one run's options invalidates only that run's result.</p>
+  <div class="card pipe">
+    <div class="stage"><div class="lbl">1 · Load run<small>stimulus side</small></div><div class="body">
+      <code class="fn">loadRun</code> loads and minimally validates the MAT file. <code class="fn">detectedH5ForRun</code> proposes the H5 recorded in the run's metadata, which the user confirms or replaces.</div></div>
+    <div class="stage"><div class="lbl">2 · Load recording<small>WaveSurfer H5</small></div><div class="body">
+      <code class="fn">loadWaveSurferForAnalysis</code> → vendored <code class="fn">loadws</code> → <code class="fn">loadDataFile</code>. It prefers the platform scaling MEX and falls back to <code class="fn">scaledDoubleAnalogDataFromRaw</code> in plain MATLAB when the MEX is unavailable.</div></div>
+    <div class="stage"><div class="lbl">3 · Preprocess<small>RF-only subset</small></div><div class="body">
+      <code class="fn">preprocessForAnalysis</code>:
+      <ul><li>2nd-order Butterworth low-pass at 5 kHz, applied with <code>filtfilt</code> (requires fs &gt; 10 kHz)</li>
+      <li>Sharp negative artifacts (below −6 robust z, using the MAD) are replaced by linear interpolation</li>
+      <li><code class="fn">adjustVoltage</code> shifts the trace so the empirical spike threshold sits at −42 mV. This runs <i>before</i> spike detection because detection uses absolute thresholds.</li>
+      <li><code class="fn">removeSpikes</code> → <code class="fn">getSpikes</code> gives the spike times; the spike-removed Vm is kept</li></ul>
+      <span class="note">This deliberately skips the full lab pipeline's crop table, dataset validation, plateau/PSP filtering and Vm summary statistics.</span></div></div>
+    <div class="stage"><div class="lbl">4 · Options<small>per run, editable</small></div><div class="body">
+      <code class="fn">analysisOptionsForRun</code> → <code class="fn">analysisOptions</code>. Response and baseline windows start from the run's saved settings and are clipped to the actual stimulus and blank timing, so the defaults cannot reach into the next trial.</div></div>
+    <div class="stage"><div class="lbl">5 · Dispatch &amp; align</div><div class="body">
+      <code class="fn">analyzeSpikeReceptiveField</code> → <code class="fn">alignRecordedStimuli</code> → the protocol's analyzer (see <a href="#protocols">table</a>). Trial-based analyzers use <code class="fn">extractSpikeResponses</code> to count spikes in the baseline and response windows.</div></div>
+    <div class="stage"><div class="lbl">6 · Inspection views<small>computed once, cached</small></div><div class="body">
+      <ul><li><b>Response / RF</b> view: <code class="fn">analyzeMovingBarInspection</code> (spike-position raster and PSTH for each direction) and <code class="fn">analyzeGaborMapInspection</code> (a grid of onset-aligned PSTHs, one per position)</li>
+      <li><b>Vm / Trials</b> view: <code class="fn">buildTrialInspection</code> (decimated overview of the whole recording plus a viewer that steps through single trials) and <code class="fn">detectBurstSpikes</code></li>
+      <li>The RF overlay is styled by <code class="fn">rfOverlayStyle</code>: solid green = usable, dashed amber = usable but on the edge of the tested range, solid olive = not usable</li></ul>
+      <span class="note">Switching views or reloading a saved session never reads the H5 again.</span></div></div>
+    <div class="stage"><div class="lbl">7 · Metrics</div><div class="body">
+      <code class="fn">analysisDataMetrics</code> reports duration, sampling rate, spike count and rate, TTL match quality, detector thresholds, Vm statistics, baseline, response and evoked rates, and the chosen lag.</div></div>
+    <div class="stage"><div class="lbl">8 · Consensus<small>≥ 2 usable runs</small></div><div class="body">
+      <code class="fn">consensusReceptiveField</code> works in two stages. It first combines repeated runs <i>within</i> a protocol family (moving bars · flashed bars · sparse noise · Gabor), then combines <i>across</i> families. Both stages take covariance-weighted means of the bootstrap center estimates. When the centers disagree more than their uncertainties predict, the covariance is inflated. The cross-family stage also caps extreme precision and down-weights an outlying family, and it saves a warning when it does.</div></div>
+  </div>
+</section>
+
+<section id="stats">
+  <h2>Fits, uncertainty &amp; quality gates</h2>
+  <p class="kicker">All four analyzers start from <code class="fn">emptyAnalysisResult</code> and fill the same fields, which is what makes the consensus across protocols possible.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Ingredient</th><th>Function</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td>Profile fit</td><td><code class="fn">fitGaussian1D</code></td><td>Positive Gaussian plus a constant, fitted with <code>fminsearch</code> (bar protocols)</td></tr>
+      <tr><td>Map fit</td><td><code class="fn">fitGaussian2D</code></td><td>Axis-aligned positive elliptical Gaussian (sparse noise, Gabor)</td></tr>
+      <tr><td>Bootstrap</td><td><code class="fn">stratifiedBootstrapIndices</code></td><td>Resamples trials <i>within</i> each experimental condition, so the design stays balanced</td></tr>
+      <tr><td>Uncertainty</td><td><code class="fn">finalizeRFUncertainty</code></td><td>Turns the bootstrap centers into a 95% CI, a covariance, a confidence ellipse and an uncertainty radius</td></tr>
+      <tr><td>Reliability</td><td><code class="fn">mapReliability</code></td><td>Split-half correlation between condition means from alternating trials</td></tr>
+      <tr><td>Quality gates</td><td>each analyzer</td><td>Sets <code>usableCenter</code> only if the fit succeeded <i>and</i> the peak response, spatial dynamic range and fit R² all pass the editable thresholds. Otherwise the center and CI are withheld. <code>edgeWarning</code> is set when the fitted center sits on the edge of the tested range.</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="data">
+  <h2>Key data structures</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3 style="margin-top:0"><code>runData</code> (saved by <code class="fn">runProtocol</code>)</h3>
+      <div class="tablewrap" style="border:0"><table>
+        <tbody>
+          <tr><td><code>params</code></td><td>The complete GUI configuration (<code>cfg</code>)</td></tr>
+          <tr><td><code>sequence</code></td><td>The planned sequence: a <code>trials</code> table plus ttlMode, seed, nominal frame rate and schema version</td></tr>
+          <tr><td><code>presentation</code></td><td>Per trial: actual flip times, <code>frameFlipTimesSec</code>, <code>ttlHighSec</code>, the actual ISI</td></tr>
+          <tr><td><code>sync</code></td><td>TTL mode, the reason for it, and serial settings</td></tr>
+          <tr><td><code>display</code></td><td>Measured IFI, keyboard mode, and <code>presentationQuality</code> (PASS / WARN / INCOMPLETE)</td></tr>
+          <tr><td><code>status</code></td><td>Completed, aborted or errored, with details</td></tr>
+        </tbody></table></div>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">Analysis <code>result</code> (schema 1.1.0)</h3>
+      <div class="tablewrap" style="border:0"><table>
+        <tbody>
+          <tr><td>RF</td><td><code>rfCenterAzimuthDeg / ElevationDeg</code>, <code>rfWidth*</code>, <code>preferredLatencyMs</code>, <code>peakLagMs</code></td></tr>
+          <tr><td>Uncertainty</td><td><code>centerConfidenceIntervalDeg</code>, <code>centerCovarianceDeg2</code>, <code>confidenceEllipse95</code>, <code>bootstrapCentersDeg</code></td></tr>
+          <tr><td>Quality</td><td><code>fitQuality</code>, <code>splitHalfReliability</code>, <code>responseDynamicRange</code>, <code>usableCenter</code>, <code>edgeWarning</code>, <code>warnings</code></td></tr>
+          <tr><td>Evidence</td><td><code>maps</code>, <code>profiles</code>, <code>sync</code>, <code>trialCount</code>, <code>spikeCount</code></td></tr>
+          <tr><td>Comparisons</td><td><code>durationComparison</code> (30–180 s and full), <code>referenceComparison</code></td></tr>
+        </tbody></table></div>
+    </div>
+  </div>
+  <div class="callout info"><b>Configuration files</b><code>config/installation.json</code> holds the machine, PsychoPy Python, monitor and Arduino setup. <code>config/gui/*.mat</code> holds timestamped GUI configurations covering <i>all</i> protocols. These are MAT files because MAT keeps Inf, empty arrays and numeric types that JSON would lose. Saved files are tagged by platform, so a configuration from macOS is not loaded automatically on Windows.</div>
+</section>
+
+<section id="tests">
+  <h2>Tests &amp; simulated data</h2>
+  <p class="kicker">The tests are plain script-style MATLAB functions; there is no test framework dependency. None of them needs display hardware.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>File</th><th>Covers</th></tr></thead>
+    <tbody>
+      <tr><td><code class="fn">runGeneratorTests</code></td><td>All sequence generators, config validation and save/load round-trips, aperture geometry, filenames, presentation-quality assessment, H5 auto-detection</td></tr>
+      <tr><td><code class="fn">runAnalysisTests</code></td><td>Every quick-analysis estimator on synthetic spikes, TTL alignment, moving-bar position mapping, consensus</td></tr>
+      <tr><td><code class="fn">runInspectionTests</code></td><td>Vm/trial inspection, the moving-bar and Gabor inspection products, burst detection, RF overlay styling</td></tr>
+      <tr><td><code class="fn">generateSimulatedAnalysisDatasets</code></td><td>Writes 5 paired runData and H5 files for one synthetic cell with its RF at azimuth +5°, elevation −5° (each recording ≤ 72 s)</td></tr>
+      <tr><td><code class="fn">validateSimulatedAnalysisDatasets</code></td><td>Runs the real pipeline end to end on those files (H5 → preprocessing → alignment → RF recovery)</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="notes">
+  <h2>Observations from reading the code</h2>
+  <div class="callout warn"><b>README's synchronization section looks out of date</b>
+    The README says moving-bar, flashed-bar and Gabor trials use an <i>epoch-high</i> TTL and that only sparse noise uses an onset pulse. In the code, <code class="fn">generateSequence</code> sets <code>ttlMode = "onset_frame_pulse"</code> for every protocol, and <code class="fn">alignRecordedStimuli</code> treats <code>"epoch"</code> as a legacy mode.</div>
+  <div class="callout warn"><b>Three package functions have no callers</b>
+    <code class="fn">centeredAxis</code>, <code class="fn">centeredCoveringAxis</code> and <code class="fn">constantPixelAxis</code> are not referenced anywhere in the repo, including the tests. They may be left over from an earlier way of laying out axes.</div>
+  <div class="callout info"><b>Where the complexity is</b>
+    <code class="fn">VisualAnalysisGUI</code> (~1,350 lines) and <code class="fn">runProtocol</code> (~765 lines) are the two large files. Most of <code class="fn">runProtocol</code> is defensive timing and keyboard handling for the platforms the package supports. <code>docs/notebook.md</code> records why many of these choices were made, so read it before changing them.</div>
+</section>
+
+<section id="reference">
+  <h2>Function reference</h2>
+  <p class="kicker">Generated from the source: the signature, the header comment, and the call graph (<code>vstim.*</code> references plus direct calls into the vendored toolbox). “Called by” only includes callers inside this repo.</p>
+  <div class="controls">
+    <input id="q" type="search" placeholder="Filter by name, path or description…  (e.g. gaussian, ttl, bootstrap)">
+    <div class="chips" id="chips"></div>
+  </div>
+  <div id="ref"></div>
+</section>
+
+<footer>Generated from the repository source. The function reference reflects the files at generation time; regenerate it after the code changes.</footer>
+</main>
+</div>
+
+<script id="index-data" type="application/json">{"categories": ["Entry points", "Configuration & persistence", "Display geometry & layout", "Sequence generation", "Presentation & hardware", "Loading, preprocessing & alignment", "RF estimation", "Inspection & QC views", "Tests & simulated data", "Vendored in_vivo_patch toolbox"], "functions": [{"name": "VisualStimGUI", "qualified": "VisualStimGUI", "path": "VisualStimGUI.m", "category": "Entry points", "signature": "function VisualStimGUI", "doc": ["Configure and run receptive-field mapping protocols.", "This is intentionally a regular MATLAB function rather than an App", "Designer binary so that all controls and callbacks remain readable."], "lines": 592, "calls": ["clampMappingRegion", "configDirectory", "defaultConfig", "detectLatestWaveSurferFile", "estimateDuration", "generateSequence", "loadGuiConfig", "loadLatestGuiConfig", "mappingLimits", "normalizeDisplayGeometry", "previewSequence", "protocolConfigKey", "runProtocol", "saveGuiConfig", "structToTableData", "tableDataToStruct", "validateConfig"], "calledBy": []}, {"name": "VisualAnalysisGUI", "qualified": "VisualAnalysisGUI", "path": "VisualAnalysisGUI.m", "category": "Entry points", "signature": "function VisualAnalysisGUI", "doc": ["Accumulate and compare spike RF maps for one cell.", "Runs are added sequentially. Each run retains its own stimulus and H5", "pairing and is analyzed independently before optional consensus fitting."], "lines": 1354, "calls": ["alignRecordedStimuli", "analysisDataMetrics", "analysisOptions", "analysisOptionsForRun", "analyzeGaborMapInspection", "analyzeMovingBarInspection", "analyzeSpikeReceptiveField", "buildTrialInspection", "consensusReceptiveField", "detectedH5ForRun", "loadRun", "loadWaveSurferForAnalysis", "preprocessForAnalysis", "rfOverlayStyle", "structToTableData", "tableDataToStruct"], "calledBy": []}, {"name": "installVisualStim", "qualified": "installVisualStim", "path": "installVisualStim.m", "category": "Entry points", "signature": "function installation = installVisualStim", "doc": ["First-run setup for the visual-stimulation package.", "Run once from MATLAB:", "  cd('C:\\path\\to\\harnett_in_vivo_patch')  % Windows example", "  installVisualStim", "The installer:"], "lines": 393, "calls": ["defaultConfig", "loadInstallationConfig", "normalizeDisplayGeometry", "runPresenterCommand"], "calledBy": []}, {"name": "setupVisualStim", "qualified": "setupVisualStim", "path": "setupVisualStim.m", "category": "Entry points", "signature": "function installation = setupVisualStim", "doc": ["Restore the saved package and analysis paths.", "Use this at the start of a MATLAB session only if installVisualStim could", "not persist the MATLAB search path."], "lines": 16, "calls": ["loadInstallationConfig"], "calledBy": []}, {"name": "checkVisualStimCompatibility", "qualified": "checkVisualStimCompatibility", "path": "checkVisualStimCompatibility.m", "category": "Entry points", "signature": "function report = checkVisualStimCompatibility", "doc": ["Check requirements for both MATLAB GUIs.", "This is read-only and safe to run before connecting the Arduino or monitor.", "It starts PsychoPy's Python briefly to list its packages and screens; no", "stimulus window is opened."], "lines": 155, "calls": ["loadInstallationConfig", "presenterPythonExecutable", "runPresenterCommand"], "calledBy": []}, {"name": "scaledDoubleAnalogDataFromRawMexAppleSilicon", "qualified": "scaledDoubleAnalogDataFromRawMexAppleSilicon", "path": "scaledDoubleAnalogDataFromRawMexAppleSilicon.m", "category": "Entry points", "signature": "function scaledData = scaledDoubleAnalogDataFromRawMexAppleSilicon( dataAsADCCounts,channelScales,scalingCoefficients)", "doc": ["Local MEX compatibility shim.", "The copied Apple Silicon MEX can be blocked by macOS code-signing policy.", "Delegate to the copied reference MATLAB implementation without changing", "its scaling algorithm."], "lines": 10, "calls": ["scaledDoubleAnalogDataFromRaw"], "calledBy": []}, {"name": "defaultConfig", "qualified": "vstim.defaultConfig", "path": "+vstim/defaultConfig.m", "category": "Configuration & persistence", "signature": "function cfg = defaultConfig(protocol)", "doc": ["Return all adjustable defaults for a mapping protocol."], "lines": 267, "calls": ["loadInstallationConfig", "migrateDisplaySettings", "normalizeDisplayGeometry"], "calledBy": ["VisualStimGUI", "generateSimulatedAnalysisDatasets", "installVisualStim", "loadGuiConfig", "runAnalysisTests", "runGeneratorTests", "runInspectionTests", "runPresentationTests"]}, {"name": "validateConfig", "qualified": "vstim.validateConfig", "path": "+vstim/validateConfig.m", "category": "Configuration & persistence", "signature": "function validateConfig(cfg)", "doc": ["Fail early for unsafe or internally inconsistent settings."], "lines": 164, "calls": ["checkPresentationSupport", "mappingLimits"], "calledBy": ["VisualStimGUI", "loadGuiConfig", "runGeneratorTests", "runProtocol", "saveGuiConfig"]}, {"name": "loadGuiConfig", "qualified": "vstim.loadGuiConfig", "path": "+vstim/loadGuiConfig.m", "category": "Configuration & persistence", "signature": "function [cfg, protocolConfigs] = loadGuiConfig(filename)", "doc": ["Load GUI configurations, including all saved protocols."], "lines": 197, "calls": ["clampMappingRegion", "defaultConfig", "migrateDisplaySettings", "normalizeDisplayGeometry", "protocolConfigKey", "psychtoolboxToPsychoPyScreen", "validateConfig"], "calledBy": ["VisualStimGUI", "loadLatestGuiConfig", "runGeneratorTests", "runPresentationTests"]}, {"name": "saveGuiConfig", "qualified": "vstim.saveGuiConfig", "path": "+vstim/saveGuiConfig.m", "category": "Configuration & persistence", "signature": "function filename = saveGuiConfig(cfg, protocolConfigs)", "doc": ["Save the complete GUI configuration for every protocol.", "MAT format preserves Inf, empty arrays, strings, and numeric types without", "the lossy conversions that JSON applies to these values."], "lines": 39, "calls": ["configDirectory", "normalizeDisplayGeometry", "protocolConfigKey", "validateConfig"], "calledBy": ["VisualStimGUI", "runGeneratorTests"]}, {"name": "loadLatestGuiConfig", "qualified": "vstim.loadLatestGuiConfig", "path": "+vstim/loadLatestGuiConfig.m", "category": "Configuration & persistence", "signature": "function [cfg, filename, protocolConfigs] = loadLatestGuiConfig", "doc": ["Load the most recently modified saved configuration."], "lines": 27, "calls": ["configDirectory", "loadGuiConfig"], "calledBy": ["VisualStimGUI"]}, {"name": "configDirectory", "qualified": "vstim.configDirectory", "path": "+vstim/configDirectory.m", "category": "Configuration & persistence", "signature": "function directory = configDirectory", "doc": ["Return config/gui for experiment GUI configurations."], "lines": 8, "calls": [], "calledBy": ["VisualStimGUI", "loadLatestGuiConfig", "saveGuiConfig"]}, {"name": "loadInstallationConfig", "qualified": "vstim.loadInstallationConfig", "path": "+vstim/loadInstallationConfig.m", "category": "Configuration & persistence", "signature": "function installation = loadInstallationConfig(projectRoot)", "doc": ["Read config/installation.json when it exists."], "lines": 70, "calls": ["migrateDisplaySettings", "psychtoolboxToPsychoPyScreen"], "calledBy": ["checkVisualStimCompatibility", "defaultConfig", "installVisualStim", "presenterPythonExecutable", "runProtocol", "setupVisualStim"]}, {"name": "protocolConfigKey", "qualified": "vstim.protocolConfigKey", "path": "+vstim/protocolConfigKey.m", "category": "Configuration & persistence", "signature": "function key = protocolConfigKey(protocol)", "doc": ["Return the stable structure field for a protocol name."], "lines": 6, "calls": [], "calledBy": ["VisualStimGUI", "loadGuiConfig", "runGeneratorTests", "runPresentationTests", "saveGuiConfig"]}, {"name": "structToTableData", "qualified": "vstim.structToTableData", "path": "+vstim/structToTableData.m", "category": "Configuration & persistence", "signature": "function data = structToTableData(s)", "doc": ["Convert a scalar struct to editable GUI rows."], "lines": 9, "calls": ["valueToText"], "calledBy": ["VisualAnalysisGUI", "VisualStimGUI"]}, {"name": "tableDataToStruct", "qualified": "vstim.tableDataToStruct", "path": "+vstim/tableDataToStruct.m", "category": "Configuration & persistence", "signature": "function s = tableDataToStruct(data, template)", "doc": ["Parse GUI rows using types from a template structure."], "lines": 40, "calls": [], "calledBy": ["VisualAnalysisGUI", "VisualStimGUI"]}, {"name": "valueToText", "qualified": "vstim.valueToText", "path": "+vstim/valueToText.m", "category": "Configuration & persistence", "signature": "function text = valueToText(value)", "doc": ["Make a readable, round-trippable GUI representation."], "lines": 19, "calls": [], "calledBy": ["structToTableData"]}, {"name": "clampMappingRegion", "qualified": "vstim.clampMappingRegion", "path": "+vstim/clampMappingRegion.m", "category": "Configuration & persistence", "signature": "function cfg = clampMappingRegion(cfg)", "doc": ["Keep an explicit target rectangle inside the display."], "lines": 26, "calls": [], "calledBy": ["VisualStimGUI", "loadGuiConfig"]}, {"name": "normalizeDisplayGeometry", "qualified": "vstim.normalizeDisplayGeometry", "path": "+vstim/normalizeDisplayGeometry.m", "category": "Display geometry & layout", "signature": "function cfg = normalizeDisplayGeometry(cfg)", "doc": ["Derive angular center and limits from centimeters.", "Angular fields are outputs of the physical geometry, never independent", "calibration inputs."], "lines": 34, "calls": [], "calledBy": ["VisualStimGUI", "defaultConfig", "estimateDuration", "installVisualStim", "loadGuiConfig", "runProtocol", "saveGuiConfig"]}, {"name": "visualGeometry", "qualified": "vstim.visualGeometry", "path": "+vstim/visualGeometry.m", "category": "Display geometry & layout", "signature": "function geometry = visualGeometry(windowRect, cfg)", "doc": ["Build linear conversions between nominal degrees and pixels.", "The calibrated angular limits label the edges of the flat display. No", "position-dependent tangent correction is applied here; optional display", "warping is applied by PsychoPy's Warper (cfg.display.warpMode).", "windowRect is [left top right bottom] in pixels with a top-left origin."], "lines": 27, "calls": [], "calledBy": ["buildRenderPlan", "runPresentationTests"]}, {"name": "mappingLimits", "qualified": "vstim.mappingLimits", "path": "+vstim/mappingLimits.m", "category": "Display geometry & layout", "signature": "function [azimuthLimitsDeg, elevationLimitsDeg] = mappingLimits(cfg)", "doc": ["Return the selected target region or the full display."], "lines": 20, "calls": [], "calledBy": ["VisualStimGUI", "buildRenderPlan", "estimateDuration", "generateFlashedBars", "generateGaborTiling", "generateMovingBars", "generateSparseNoise", "previewSequence", "runPresentationTests", "validateConfig"]}, {"name": "monitorAxis", "qualified": "vstim.monitorAxis", "path": "+vstim/monitorAxis.m", "category": "Display geometry & layout", "signature": "function [anglesDeg, positionsCm, extentCm, spacingCm] = monitorAxis( cfg, axisName, extentDeg, spacingDeg)", "doc": ["Constant-physical/pixel positions on a vertical toe-in monitor.", "The monitor's horizontal normal points toward the animal in top view."], "lines": 32, "calls": ["constantPhysicalAxis"], "calledBy": ["generateSparseNoise"]}, {"name": "constantPhysicalAxis", "qualified": "vstim.constantPhysicalAxis", "path": "+vstim/constantPhysicalAxis.m", "category": "Display geometry & layout", "signature": "function [anglesDeg, positionsCm] = constantPhysicalAxis( monitorCenterCm, monitorSizeCm, distanceCm, extentCm, spacingCm)", "doc": ["Tile uniformly in monitor centimeters."], "lines": 11, "calls": [], "calledBy": ["monitorAxis"]}, {"name": "constantPixelAxis", "qualified": "vstim.constantPixelAxis", "path": "+vstim/constantPixelAxis.m", "category": "Display geometry & layout", "signature": "function [anglesDeg, positionsCm, extentCm, spacingCm] = constantPixelAxis( monitorCenterCm, monitorSizeCm, distanceCm, extentDeg, spacingDeg)", "doc": ["Uniformly tile a flat monitor in physical/pixel space.", "extentDeg and spacingDeg are converted to centimeters once at the angular", "monitor center. Every resulting tile then has identical physical and pixel", "dimensions. Returned angles describe the actual head-centered direction", "of each tile center and are saved for offline analysis."], "lines": 21, "calls": [], "calledBy": []}, {"name": "constantDegreeAxis", "qualified": "vstim.constantDegreeAxis", "path": "+vstim/constantDegreeAxis.m", "category": "Display geometry & layout", "signature": "function anglesDeg = constantDegreeAxis(limitsDeg, extentDeg, spacingDeg)", "doc": ["Uniform angular centers that cover a selected interval."], "lines": 8, "calls": [], "calledBy": ["generateSparseNoise", "regionAxis"]}, {"name": "regionAxis", "qualified": "vstim.regionAxis", "path": "+vstim/regionAxis.m", "category": "Display geometry & layout", "signature": "function [anglesDeg, positionsCm] = regionAxis( cfg, axisName, limitsDeg, extentDeg, spacingDeg)", "doc": ["Uniform nominal-degree centers covering a selected interval."], "lines": 16, "calls": ["constantDegreeAxis"], "calledBy": ["estimateDuration", "generateFlashedBars", "generateGaborTiling"]}, {"name": "centeredAxis", "qualified": "vstim.centeredAxis", "path": "+vstim/centeredAxis.m", "category": "Display geometry & layout", "signature": "function positions = centeredAxis(limitsDeg, centerDeg, spacingDeg)", "doc": ["Tile an angular interval outward from a specified center.", "The center is always included when it lies within the monitor limits."], "lines": 19, "calls": [], "calledBy": []}, {"name": "centeredCoveringAxis", "qualified": "vstim.centeredCoveringAxis", "path": "+vstim/centeredCoveringAxis.m", "category": "Display geometry & layout", "signature": "function positions = centeredCoveringAxis(limitsDeg, centerDeg, spacingDeg, extentDeg)", "doc": ["Tile outward until stimulus extents cover both edges.", "The final center may lie just outside a monitor limit; the display clips", "that tile at the window boundary. This avoids untiled edge strips."], "lines": 17, "calls": [], "calledBy": []}, {"name": "gridCoordinates", "qualified": "vstim.gridCoordinates", "path": "+vstim/gridCoordinates.m", "category": "Display geometry & layout", "signature": "function [azimuthDeg, elevationDeg] = gridCoordinates(gridSize, spacingDeg)", "doc": ["Return centered visual-field coordinates for a grid."], "lines": 13, "calls": [], "calledBy": ["generateGaborTiling", "generateSparseNoise"]}, {"name": "gridFromAxes", "qualified": "vstim.gridFromAxes", "path": "+vstim/gridFromAxes.m", "category": "Display geometry & layout", "signature": "function [azimuthDeg, elevationDeg] = gridFromAxes(azimuthAxisDeg, elevationAxisDeg)", "doc": ["Expand azimuth and elevation axes into location vectors."], "lines": 6, "calls": [], "calledBy": ["generateGaborTiling", "generateSparseNoise"]}, {"name": "barRectanglePx", "qualified": "vstim.barRectanglePx", "path": "+vstim/barRectanglePx.m", "category": "Display geometry & layout", "signature": "function rect = barRectanglePx(mappingRectPx,centerPx,barWidthPx,axisName)", "doc": ["Return a bar rectangle clipped to the mapping rectangle."], "lines": 17, "calls": [], "calledBy": ["buildRenderPlan", "runGeneratorTests"]}, {"name": "circularApertureGeometry", "qualified": "vstim.circularApertureGeometry", "path": "+vstim/circularApertureGeometry.m", "category": "Display geometry & layout", "signature": "function aperture = circularApertureGeometry(diameterDeg, edgeBlurDeg, pixelsPerDeg)", "doc": ["Shared geometry for Gabor and inverse apertures.", "diameterDeg is the diameter of the 50% contrast/opacity contour.", "edgeBlurDeg is the complete radial transition width, centered on that", "contour. The visible support therefore extends edgeBlurDeg/2 beyond the", "requested radius."], "lines": 18, "calls": [], "calledBy": ["buildRenderPlan", "runGeneratorTests", "runPresentationTests"]}, {"name": "circularCoreApertureGeometry", "qualified": "vstim.circularCoreApertureGeometry", "path": "+vstim/circularCoreApertureGeometry.m", "category": "Display geometry & layout", "signature": "function aperture = circularCoreApertureGeometry(coreDiameterDeg, outwardEdgeBlurDeg, pixelsPerDeg)", "doc": ["Aperture with a solid core and outward blur.", "coreDiameterDeg is the fully opaque/fully modulated diameter. The radial", "transition begins at that boundary and extends outward by", "outwardEdgeBlurDeg on every side."], "lines": 20, "calls": [], "calledBy": ["buildRenderPlan", "runGeneratorTests"]}, {"name": "generateSequence", "qualified": "vstim.generateSequence", "path": "+vstim/generateSequence.m", "category": "Sequence generation", "signature": "function sequence = generateSequence(cfg, frameRate)", "doc": ["Generate the complete balanced stimulus sequence."], "lines": 37, "calls": ["generateFlashedBars", "generateGaborInverse", "generateGaborTiling", "generateMovingBars", "generateSparseNoise", "generateTargetedGaborGrid"], "calledBy": ["VisualStimGUI", "runGeneratorTests", "runPresentationTests", "runProtocol"]}, {"name": "generateMovingBars", "qualified": "vstim.generateMovingBars", "path": "+vstim/generateMovingBars.m", "category": "Sequence generation", "signature": "function sequence = generateMovingBars(cfg, frameRate)", "doc": ["Make randomized, balanced bidirectional bar sweeps."], "lines": 49, "calls": ["mappingLimits"], "calledBy": ["generateSequence"]}, {"name": "generateFlashedBars", "qualified": "vstim.generateFlashedBars", "path": "+vstim/generateFlashedBars.m", "category": "Sequence generation", "signature": "function sequence = generateFlashedBars(cfg, frameRate)", "doc": ["Make randomized, balanced flashed-bar conditions."], "lines": 49, "calls": ["mappingLimits", "regionAxis", "sampleInterStimulusSec"], "calledBy": ["generateSequence"]}, {"name": "generateSparseNoise", "qualified": "vstim.generateSparseNoise", "path": "+vstim/generateSparseNoise.m", "category": "Sequence generation", "signature": "function sequence = generateSparseNoise(cfg, frameRate)", "doc": ["Generate balanced locally sparse multi-tile patterns.", "The generator greedily minimizes location/polarity count imbalance while", "enforcing spatial and temporal exclusions."], "lines": 197, "calls": ["constantDegreeAxis", "gridCoordinates", "gridFromAxes", "mappingLimits", "monitorAxis"], "calledBy": ["generateSequence"]}, {"name": "generateGaborTiling", "qualified": "vstim.generateGaborTiling", "path": "+vstim/generateGaborTiling.m", "category": "Sequence generation", "signature": "function sequence = generateGaborTiling(cfg, frameRate)", "doc": ["Make balanced circular-grating mapping trials."], "lines": 64, "calls": ["gridCoordinates", "gridFromAxes", "mappingLimits", "regionAxis", "sampleInterStimulusSec"], "calledBy": ["generateSequence"]}, {"name": "generateTargetedGaborGrid", "qualified": "vstim.generateTargetedGaborGrid", "path": "+vstim/generateTargetedGaborGrid.m", "category": "Sequence generation", "signature": "function sequence = generateTargetedGaborGrid(cfg, frameRate)", "doc": ["Build a degree-centered square Gabor lattice."], "lines": 45, "calls": ["sampleInterStimulusSec"], "calledBy": ["generateSequence"]}, {"name": "generateGaborInverse", "qualified": "vstim.generateGaborInverse", "path": "+vstim/generateGaborInverse.m", "category": "Sequence generation", "signature": "function sequence = generateGaborInverse(cfg, frameRate)", "doc": ["Build balanced classical and inverse grating trials."], "lines": 35, "calls": ["sampleInterStimulusSec"], "calledBy": ["generateSequence"]}, {"name": "sampleInterStimulusSec", "qualified": "vstim.sampleInterStimulusSec", "path": "+vstim/sampleInterStimulusSec.m", "category": "Sequence generation", "signature": "function interStimulusSec = sampleInterStimulusSec(rangeSec, nTrials)", "doc": ["Draw one inter-stimulus interval per trial.", "rangeSec is [minimum maximum] in seconds. Equal values give a fixed", "interval; otherwise each interval is drawn uniformly from that range.", "Draws use the global stream seeded by generateSequence, so a run is", "reproducible from cfg.session.randomSeed. A scalar is accepted as a", "fixed interval so configurations saved before ranges existed still run."], "lines": 20, "calls": [], "calledBy": ["generateFlashedBars", "generateGaborInverse", "generateGaborTiling", "generateTargetedGaborGrid"]}, {"name": "estimateDuration", "qualified": "vstim.estimateDuration", "path": "+vstim/estimateDuration.m", "category": "Sequence generation", "signature": "function estimate = estimateDuration(cfg, frameRate)", "doc": ["Quickly estimate run length without generating a sequence.", "This is suitable for live GUI updates, including sparse-noise protocols", "whose full constrained sequence is more expensive to construct.", "Jittered inter-stimulus intervals contribute their expected (mean) value."], "lines": 126, "calls": ["mappingLimits", "normalizeDisplayGeometry", "regionAxis"], "calledBy": ["VisualStimGUI", "runGeneratorTests"]}, {"name": "previewSequence", "qualified": "vstim.previewSequence", "path": "+vstim/previewSequence.m", "category": "Sequence generation", "signature": "function previewSequence(ax, cfg, sequence)", "doc": ["Show the monitor, selected target, and stimulus locations."], "lines": 85, "calls": ["mappingLimits"], "calledBy": ["VisualStimGUI"]}, {"name": "runProtocol", "qualified": "vstim.runProtocol", "path": "+vstim/runProtocol.m", "category": "Presentation & hardware", "signature": "function runData = runProtocol(cfg, cancelRequestedFcn, progressFcn)", "doc": ["Generate and present one complete experiment with PsychoPy.", "WaveSurfer should already be acquiring. MATLAB validates the settings,", "generates the balanced sequence and all stimulus geometry; a PsychoPy", "child process (python/vstim_present) opens the stimulus display, draws", "the plan, drives the Arduino TTL and returns every flip timestamp.", "  1. start the presenter; it opens the display and measures the refresh", "  2. generate the sequence for that refresh rate and window size"], "lines": 515, "calls": ["PresenterProcess", "assessPresentationQuality", "buildRenderPlan", "checkPresentationSupport", "forceTtlLow", "generateSequence", "loadInstallationConfig", "normalizeDisplayGeometry", "presenterPythonExecutable", "stimulusRunFilename", "validateConfig"], "calledBy": ["VisualStimGUI", "runPresentationTests"]}, {"name": "buildRenderPlan", "qualified": "vstim.buildRenderPlan", "path": "+vstim/buildRenderPlan.m", "category": "Presentation & hardware", "signature": "function [plan, frameValues, info] = buildRenderPlan(cfg, sequence, display)", "doc": ["Pixel-space drawing instructions for the PsychoPy presenter.", "  [PLAN, FRAMEVALUES, INFO] = BUILDRENDERPLAN(CFG, SEQUENCE, DISPLAY)", "  evaluates the former drawStimulus once per trial instead of inside the", "  frame loop, so all stimulus geometry stays in MATLAB and the Python", "  presenter only draws what it is given. DISPLAY is the presenter's", "  \"ready\" report: windowSizePx [width height] and ifiSec.", "  Coordinates use the window's top-left origin with y increasing"], "lines": 205, "calls": ["barRectanglePx", "circularApertureGeometry", "circularCoreApertureGeometry", "mappingLimits", "polarityColor", "visualGeometry"], "calledBy": ["runPresentationTests", "runProtocol"]}, {"name": "polarityColor", "qualified": "vstim.polarityColor", "path": "+vstim/polarityColor.m", "category": "Presentation & hardware", "signature": "function color = polarityColor(polarity, cfg)", "doc": ["Convert -1/1 polarity into the configured luminance."], "lines": 8, "calls": [], "calledBy": ["buildRenderPlan"]}, {"name": "PresenterProcess", "qualified": "vstim.PresenterProcess", "path": "+vstim/PresenterProcess.m", "category": "Presentation & hardware", "signature": "classdef PresenterProcess < handle", "doc": ["Run the Python presenter (python/vstim_present) as a child.", "  Uses java.lang.ProcessBuilder so MATLAB can exchange line-oriented", "  JSON messages over the child's stdin/stdout without blocking, keep", "  the GUI responsive while a stimulus runs, and always terminate the", "  child. The child's stderr (PsychoPy warnings, tracebacks) goes to", "  LogFile and is attached to error messages and saved runs.", "  Messages from Python are stdout lines starting with MessagePrefix;"], "lines": 222, "calls": ["presenterPythonRoot"], "calledBy": ["runPresenterCommand", "runProtocol"]}, {"name": "presenterPythonRoot", "qualified": "vstim.presenterPythonRoot", "path": "+vstim/presenterPythonRoot.m", "category": "Presentation & hardware", "signature": "function root = presenterPythonRoot", "doc": ["Folder that contains the vstim_present Python package."], "lines": 5, "calls": [], "calledBy": ["PresenterProcess"]}, {"name": "presenterPythonExecutable", "qualified": "vstim.presenterPythonExecutable", "path": "+vstim/presenterPythonExecutable.m", "category": "Presentation & hardware", "signature": "function [pythonExecutable, source] = presenterPythonExecutable(installation)", "doc": ["The Python interpreter that has PsychoPy.", "The VSTIM_PYTHON environment variable overrides the interpreter chosen by", "installVisualStim (config/installation.json, field psychopy). This is", "normally the python.exe inside the PsychoPy standalone installation."], "lines": 33, "calls": ["loadInstallationConfig"], "calledBy": ["checkVisualStimCompatibility", "runProtocol"]}, {"name": "runPresenterCommand", "qualified": "vstim.runPresenterCommand", "path": "+vstim/runPresenterCommand.m", "category": "Presentation & hardware", "signature": "function report = runPresenterCommand(pythonExecutable, command, extraArguments, timeoutSec)", "doc": ["Run a one-shot presenter command and return its report.", "  REPORT = RUNPRESENTERCOMMAND(PYTHON, \"check\") reports the Python,", "  PsychoPy, pyserial and pyglet versions, the screens PsychoPy sees and", "  the available serial ports.", "  REPORT = RUNPRESENTERCOMMAND(PYTHON, \"selftest\", [\"--screen\" \"1\"])", "  opens a small window and verifies that PsychoPy reproduces the former", "  Psychtoolbox stimuli (see python/vstim_present/selftest.py).", "  REPORT.exitCode and REPORT.log (stderr tail) are added for diagnostics."], "lines": 47, "calls": ["PresenterProcess"], "calledBy": ["checkVisualStimCompatibility", "installVisualStim"]}, {"name": "checkPresentationSupport", "qualified": "vstim.checkPresentationSupport", "path": "+vstim/checkPresentationSupport.m", "category": "Presentation & hardware", "signature": "function checkPresentationSupport(cfg)", "doc": ["Refuse settings the PsychoPy presenter cannot honour.", "These are checked before a run rather than in validateConfig so that", "older saved configurations still open in the GUI, where they can be fixed."], "lines": 27, "calls": [], "calledBy": ["migrateDisplaySettings", "runPresentationTests", "runProtocol", "validateConfig"]}, {"name": "forceTtlLow", "qualified": "vstim.forceTtlLow", "path": "+vstim/forceTtlLow.m", "category": "Presentation & hardware", "signature": "function [success, diagnostic] = forceTtlLow(sync)", "doc": ["Last-resort TTL reset after the presenter stopped abnormally.", "The Python presenter normally owns the Arduino port and always leaves the", "line low. If it was killed or crashed, MATLAB reopens the port (which also", "resets the Arduino) and sends the low command so the output is never left", "high between runs."], "lines": 24, "calls": [], "calledBy": ["runProtocol"]}, {"name": "migrateDisplaySettings", "qualified": "vstim.migrateDisplaySettings", "path": "+vstim/migrateDisplaySettings.m", "category": "Presentation & hardware", "signature": "function display = migrateDisplaySettings(display)", "doc": ["Convert Psychtoolbox-era display settings.", "geometryCorrectionEnabled/geometryCalibrationFile configured", "Psychtoolbox's PsychImaging GeometryCorrection. PsychoPy cannot read", "those calibration files, so they become warpMode:", "  disabled  -> \"none\"", "  enabled   -> \"ptb_calibration_unsupported\" (warpFile keeps the old", "               path); vstim.checkPresentationSupport refuses to present", "               until a PsychoPy warp mode is chosen, so a warp that was"], "lines": 38, "calls": ["checkPresentationSupport"], "calledBy": ["defaultConfig", "loadGuiConfig", "loadInstallationConfig", "runPresentationTests"]}, {"name": "psychtoolboxToPsychoPyScreen", "qualified": "vstim.psychtoolboxToPsychoPyScreen", "path": "+vstim/psychtoolboxToPsychoPyScreen.m", "category": "Presentation & hardware", "signature": "function screenNumber = psychtoolboxToPsychoPyScreen(screenNumber, isWindows)", "doc": ["Convert a saved Psychtoolbox screen number.", "On Windows, Psychtoolbox numbers the virtual desktop spanning all monitors", "0 and the physical displays 1, 2, ...; PsychoPy numbers the physical", "displays 0, 1, .... On macOS and Linux both start at 0. Screen 0 on", "Windows (the whole desktop) has no PsychoPy equivalent and becomes empty", "(automatic: the last screen). Empty/NaN stays automatic."], "lines": 23, "calls": [], "calledBy": ["loadGuiConfig", "loadInstallationConfig", "runPresentationTests"]}, {"name": "assessPresentationQuality", "qualified": "vstim.assessPresentationQuality", "path": "+vstim/assessPresentationQuality.m", "category": "Presentation & hardware", "signature": "function quality = assessPresentationQuality(runData)", "doc": ["Summarize saved presentation timing (flip timestamps).", "This verifies software scheduling and recorded flip timestamps. It cannot", "prove that the physical monitor changed luminance; use a photodiode for", "that independent measurement."], "lines": 137, "calls": [], "calledBy": ["buildTrialInspection", "runGeneratorTests", "runProtocol"]}, {"name": "stimulusRunFilename", "qualified": "vstim.stimulusRunFilename", "path": "+vstim/stimulusRunFilename.m", "category": "Presentation & hardware", "signature": "function filename = stimulusRunFilename(cfg, stamp)", "doc": ["Name a run for its recording and stimulus protocol."], "lines": 35, "calls": [], "calledBy": ["runGeneratorTests", "runProtocol"]}, {"name": "detectLatestWaveSurferFile", "qualified": "vstim.detectLatestWaveSurferFile", "path": "+vstim/detectLatestWaveSurferFile.m", "category": "Presentation & hardware", "signature": "function detection = detectLatestWaveSurferFile(session)", "doc": ["Find today's newest recent H5 acquisition file."], "lines": 55, "calls": [], "calledBy": ["VisualStimGUI", "runGeneratorTests"]}, {"name": "loadRun", "qualified": "vstim.loadRun", "path": "+vstim/loadRun.m", "category": "Loading, preprocessing & alignment", "signature": "function runData = loadRun(filename)", "doc": ["Load and minimally validate a saved visual-stimulation run."], "lines": 13, "calls": [], "calledBy": ["VisualAnalysisGUI", "runAnalysisTests", "runPresentationTests", "validateSimulatedAnalysisDatasets"]}, {"name": "detectedH5ForRun", "qualified": "vstim.detectedH5ForRun", "path": "+vstim/detectedH5ForRun.m", "category": "Loading, preprocessing & alignment", "signature": "function detected = detectedH5ForRun(runData)", "doc": ["Return the WaveSurfer file saved in run metadata."], "lines": 18, "calls": [], "calledBy": ["VisualAnalysisGUI", "runAnalysisTests"]}, {"name": "loadWaveSurferForAnalysis", "qualified": "vstim.loadWaveSurferForAnalysis", "path": "+vstim/loadWaveSurferForAnalysis.m", "category": "Loading, preprocessing & alignment", "signature": "function data = loadWaveSurferForAnalysis(filename,~)", "doc": ["Load H5 with the vendored laboratory loader."], "lines": 5, "calls": ["loadws"], "calledBy": ["VisualAnalysisGUI", "validateSimulatedAnalysisDatasets"]}, {"name": "preprocessForAnalysis", "qualified": "vstim.preprocessForAnalysis", "path": "+vstim/preprocessForAnalysis.m", "category": "Loading, preprocessing & alignment", "signature": "function data = preprocessForAnalysis(data)", "doc": ["Prepare voltage and spikes for visual RF analysis.", "This deliberately excludes crop-table validation, plateau/PSP filtering,", "plateau extraction, and Vm summary statistics used by the full pipeline."], "lines": 51, "calls": ["adjustVoltage", "removeSpikes"], "calledBy": ["VisualAnalysisGUI", "analyzeSpikeReceptiveField", "runAnalysisTests", "runInspectionTests", "validateSimulatedAnalysisDatasets"]}, {"name": "alignRecordedStimuli", "qualified": "vstim.alignRecordedStimuli", "path": "+vstim/alignRecordedStimuli.m", "category": "Loading, preprocessing & alignment", "signature": "function alignment = alignRecordedStimuli(runData, data)", "doc": ["Match recorded Screen TTL onsets to planned trials."], "lines": 240, "calls": [], "calledBy": ["VisualAnalysisGUI", "analysisDataMetrics", "analyzeSpikeReceptiveField", "runAnalysisTests", "runInspectionTests"]}, {"name": "extractSpikeResponses", "qualified": "vstim.extractSpikeResponses", "path": "+vstim/extractSpikeResponses.m", "category": "Loading, preprocessing & alignment", "signature": "function trials = extractSpikeResponses(alignment, data, responseWindowMs, baselineWindowMs)", "doc": ["Add baseline-corrected spike counts/rates per trial."], "lines": 34, "calls": [], "calledBy": ["analysisDataMetrics", "analyzeFlashedBarsSpikes", "analyzeGaborMapSpikes"]}, {"name": "analysisOptions", "qualified": "vstim.analysisOptions", "path": "+vstim/analysisOptions.m", "category": "Loading, preprocessing & alignment", "signature": "function options = analysisOptions(runData, overrides)", "doc": ["Collect saved protocol settings and quick-analysis choices."], "lines": 44, "calls": [], "calledBy": ["VisualAnalysisGUI", "analysisOptionsForRun", "analyzeSpikeReceptiveField", "runInspectionTests"]}, {"name": "analysisOptionsForRun", "qualified": "vstim.analysisOptionsForRun", "path": "+vstim/analysisOptionsForRun.m", "category": "Loading, preprocessing & alignment", "signature": "function [options,timing] = analysisOptionsForRun(runData)", "doc": ["Initialize analysis settings from the saved run.", "Event-response and baseline windows are constrained to the actual", "stimulus/blank cycle so their defaults cannot enter an adjacent trial."], "lines": 77, "calls": ["analysisOptions"], "calledBy": ["VisualAnalysisGUI", "generateSimulatedAnalysisDatasets", "runAnalysisTests", "validateSimulatedAnalysisDatasets"]}, {"name": "analysisDataMetrics", "qualified": "vstim.analysisDataMetrics", "path": "+vstim/analysisDataMetrics.m", "category": "Loading, preprocessing & alignment", "signature": "function metrics = analysisDataMetrics(runData,data,result)", "doc": ["Compact recording and synchronization diagnostics."], "lines": 83, "calls": ["alignRecordedStimuli", "extractSpikeResponses"], "calledBy": ["VisualAnalysisGUI"]}, {"name": "analyzeSpikeReceptiveField", "qualified": "vstim.analyzeSpikeReceptiveField", "path": "+vstim/analyzeSpikeReceptiveField.m", "category": "RF estimation", "signature": "function result = analyzeSpikeReceptiveField(runData,data,overrides)", "doc": ["Dispatch the approved quick spike analysis.", "data must already have passed through vstim.preprocessForAnalysis."], "lines": 42, "calls": ["alignRecordedStimuli", "analysisOptions", "analyzeFlashedBarsSpikes", "analyzeGaborMapSpikes", "analyzeMovingBarsSpikes", "analyzeSparseNoiseSpikes", "preprocessForAnalysis"], "calledBy": ["VisualAnalysisGUI", "runAnalysisTests", "runInspectionTests", "validateSimulatedAnalysisDatasets"]}, {"name": "analyzeMovingBarsSpikes", "qualified": "vstim.analyzeMovingBarsSpikes", "path": "+vstim/analyzeMovingBarsSpikes.m", "category": "RF estimation", "signature": "function result = analyzeMovingBarsSpikes(runData,data,alignment,options)", "doc": ["Reconstruct spatial spike profiles during sweeps."], "lines": 220, "calls": ["emptyAnalysisResult", "finalizeRFUncertainty", "fitGaussian1D", "movingBarSpikePositions", "stratifiedBootstrapIndices"], "calledBy": ["analyzeMovingBarInspection", "analyzeSpikeReceptiveField"]}, {"name": "movingBarSpikePositions", "qualified": "vstim.movingBarSpikePositions", "path": "+vstim/movingBarSpikePositions.m", "category": "RF estimation", "signature": "function [positions,timingSource,frameTimesSec] = movingBarSpikePositions(visualTimesSec,trial,frameIntervalSec)", "doc": ["Map TTL-relative times onto a saved trajectory.", "The first nominal frame is index zero; duration is deliberately not", "spread across all frame centers with linspace."], "lines": 28, "calls": [], "calledBy": ["analyzeMovingBarInspection", "analyzeMovingBarsSpikes", "runAnalysisTests"]}, {"name": "analyzeFlashedBarsSpikes", "qualified": "vstim.analyzeFlashedBarsSpikes", "path": "+vstim/analyzeFlashedBarsSpikes.m", "category": "RF estimation", "signature": "function result = analyzeFlashedBarsSpikes(runData, data, alignment, options)", "doc": ["Estimate orthogonal RF profiles from spike counts."], "lines": 110, "calls": ["emptyAnalysisResult", "extractSpikeResponses", "finalizeRFUncertainty", "fitGaussian1D", "mapReliability", "stratifiedBootstrapIndices"], "calledBy": ["analyzeSpikeReceptiveField"]}, {"name": "analyzeSparseNoiseSpikes", "qualified": "vstim.analyzeSparseNoiseSpikes", "path": "+vstim/analyzeSparseNoiseSpikes.m", "category": "RF estimation", "signature": "function result = analyzeSparseNoiseSpikes(runData, data, alignment, options)", "doc": ["Fit lagged ridge maps to sparse-noise spike counts."], "lines": 167, "calls": ["emptyAnalysisResult", "finalizeRFUncertainty", "fitGaussian2D"], "calledBy": ["analyzeSpikeReceptiveField"]}, {"name": "analyzeGaborMapSpikes", "qualified": "vstim.analyzeGaborMapSpikes", "path": "+vstim/analyzeGaborMapSpikes.m", "category": "RF estimation", "signature": "function result = analyzeGaborMapSpikes(runData, data, alignment, options)", "doc": ["Map spike responses after pooling orientations."], "lines": 92, "calls": ["emptyAnalysisResult", "extractSpikeResponses", "finalizeRFUncertainty", "fitGaussian2D", "mapReliability", "stratifiedBootstrapIndices"], "calledBy": ["analyzeSpikeReceptiveField"]}, {"name": "emptyAnalysisResult", "qualified": "vstim.emptyAnalysisResult", "path": "+vstim/emptyAnalysisResult.m", "category": "RF estimation", "signature": "function result = emptyAnalysisResult(protocol)", "doc": ["Shared result schema for offline protocol comparison."], "lines": 40, "calls": [], "calledBy": ["analyzeFlashedBarsSpikes", "analyzeGaborMapSpikes", "analyzeMovingBarsSpikes", "analyzeSparseNoiseSpikes", "runAnalysisTests", "runGeneratorTests"]}, {"name": "fitGaussian1D", "qualified": "vstim.fitGaussian1D", "path": "+vstim/fitGaussian1D.m", "category": "RF estimation", "signature": "function fit = fitGaussian1D(x, y)", "doc": ["Fit a positive Gaussian plus constant using fminsearch."], "lines": 60, "calls": [], "calledBy": ["analyzeFlashedBarsSpikes", "analyzeMovingBarsSpikes"]}, {"name": "fitGaussian2D", "qualified": "vstim.fitGaussian2D", "path": "+vstim/fitGaussian2D.m", "category": "RF estimation", "signature": "function fit = fitGaussian2D(azimuthDeg, elevationDeg, response)", "doc": ["Fit an axis-aligned positive elliptical Gaussian."], "lines": 64, "calls": [], "calledBy": ["analyzeGaborMapSpikes", "analyzeSparseNoiseSpikes"]}, {"name": "mapReliability", "qualified": "vstim.mapReliability", "path": "+vstim/mapReliability.m", "category": "RF estimation", "signature": "function reliability = mapReliability(trials, conditionNames, responseName)", "doc": ["Correlation between condition means from alternating trials."], "lines": 21, "calls": [], "calledBy": ["analyzeFlashedBarsSpikes", "analyzeGaborMapSpikes"]}, {"name": "stratifiedBootstrapIndices", "qualified": "vstim.stratifiedBootstrapIndices", "path": "+vstim/stratifiedBootstrapIndices.m", "category": "RF estimation", "signature": "function indices = stratifiedBootstrapIndices(trials, variableNames)", "doc": ["Resample rows within experimental conditions."], "lines": 17, "calls": [], "calledBy": ["analyzeFlashedBarsSpikes", "analyzeGaborMapInspection", "analyzeGaborMapSpikes", "analyzeMovingBarInspection", "analyzeMovingBarsSpikes"]}, {"name": "finalizeRFUncertainty", "qualified": "vstim.finalizeRFUncertainty", "path": "+vstim/finalizeRFUncertainty.m", "category": "RF estimation", "signature": "function result = finalizeRFUncertainty(result, bootstrapCenters)", "doc": ["Add bootstrap confidence bounds and ellipse summary."], "lines": 46, "calls": [], "calledBy": ["analyzeFlashedBarsSpikes", "analyzeGaborMapInspection", "analyzeGaborMapSpikes", "analyzeMovingBarInspection", "analyzeMovingBarsSpikes", "analyzeSparseNoiseSpikes"]}, {"name": "consensusReceptiveField", "qualified": "vstim.consensusReceptiveField", "path": "+vstim/consensusReceptiveField.m", "category": "RF estimation", "signature": "function consensus = consensusReceptiveField(results)", "doc": ["Combine run estimates hierarchically by protocol.", "Each run is first combined within its mapping-protocol family. The family", "estimates are then combined into a cell estimate. At both levels,", "covariance-weighted means are used. The cross-protocol stage caps extreme", "precision and robustly downweights a family separated from the others."], "lines": 210, "calls": [], "calledBy": ["VisualAnalysisGUI", "runAnalysisTests"]}, {"name": "buildTrialInspection", "qualified": "vstim.buildTrialInspection", "path": "+vstim/buildTrialInspection.m", "category": "Inspection & QC views", "signature": "function inspection = buildTrialInspection(runData, data, alignment)", "doc": ["Generic Vm/trial acquisition-QC product for any protocol.", "  INSPECTION = BUILDTRIALINSPECTION(RUNDATA, DATA, ALIGNMENT) builds the", "  data a fast Vm/trial viewer needs to answer \"is this recording worth", "  keeping\" and \"are responses repeatable across trials\": a decimated", "  whole-recording overview (stable/drifting/artifacts, at a glance), and", "  one onset-aligned window per matched trial (Vm, spikes, and burst", "  membership), with a short condition label for whichever trial-design", "  columns this protocol's trial table happens to have."], "lines": 193, "calls": ["assessPresentationQuality", "detectBurstSpikes"], "calledBy": ["VisualAnalysisGUI", "runInspectionTests"]}, {"name": "analyzeMovingBarInspection", "qualified": "vstim.analyzeMovingBarInspection", "path": "+vstim/analyzeMovingBarInspection.m", "category": "Inspection & QC views", "signature": "function inspection = analyzeMovingBarInspection(runData,data,alignment,options,rfResult)", "doc": ["Per-direction spike-position raster/PSTH evidence.", "  INSPECTION = ANALYZEMOVINGBARINSPECTION(RUNDATA,DATA,ALIGNMENT,OPTIONS,", "  RFRESULT) builds the raw response-structure evidence behind an already", "  -computed moving-bar RF estimate: for each sweep direction actually", "  presented, every trial's spike positions along the bar's trajectory", "  (raster material) and a smoothed, bootstrapped rate-vs-position PSTH", "  per polarity."], "lines": 129, "calls": ["analyzeMovingBarsSpikes", "finalizeRFUncertainty", "movingBarSpikePositions", "stratifiedBootstrapIndices"], "calledBy": ["VisualAnalysisGUI", "runInspectionTests"]}, {"name": "analyzeGaborMapInspection", "qualified": "vstim.analyzeGaborMapInspection", "path": "+vstim/analyzeGaborMapInspection.m", "category": "Inspection & QC views", "signature": "function inspection = analyzeGaborMapInspection(runData,data,alignment,options)", "doc": ["Per-position time-resolved PSTH evidence.", "  INSPECTION = ANALYZEGABORMAPINSPECTION(RUNDATA,DATA,ALIGNMENT,OPTIONS)", "  builds the raw response-structure evidence behind an already-computed", "  Gabor-map RF estimate: for each tested visual-field position, a", "  smoothed, bootstrapped, time-binned PSTH (onset-aligned), with", "  orientation pooled the same way VSTIM.ANALYZEGABORMAPSPIKES.M pools it", "  for the RF fit itself."], "lines": 103, "calls": ["finalizeRFUncertainty", "stratifiedBootstrapIndices"], "calledBy": ["VisualAnalysisGUI", "runInspectionTests"]}, {"name": "detectBurstSpikes", "qualified": "vstim.detectBurstSpikes", "path": "+vstim/detectBurstSpikes.m", "category": "Inspection & QC views", "signature": "function isBurst = detectBurstSpikes(spikeTimesSec, minSpikesInBurst, maxIntervalSec)", "doc": ["Mark spikes belonging to a run of closely spaced spikes.", "  ISBURST = DETECTBURSTSPIKES(SPIKETIMESSEC, MINSPIKESINBURST,", "  MAXINTERVALSEC) marks every spike that belongs to a run of at least", "  MINSPIKESINBURST consecutive spikes, each no more than MAXINTERVALSEC", "  after the previous one. SPIKETIMESSEC must already be sorted ascending", "  (true of any spike detector's output). A spike joins the same run as", "  its predecessor whenever their gap is within the interval threshold;", "  every spike in a long-enough run is marked, not only the run's later"], "lines": 24, "calls": [], "calledBy": ["buildTrialInspection", "runInspectionTests"]}, {"name": "rfOverlayStyle", "qualified": "vstim.rfOverlayStyle", "path": "+vstim/rfOverlayStyle.m", "category": "Inspection & QC views", "signature": "function [color,lineStyle,note] = rfOverlayStyle(result)", "doc": ["Three-tier visual style for an RF estimate's trustworthiness.", "  [COLOR,LINESTYLE,NOTE] = RFOVERLAYSTYLE(RESULT) returns a consistent", "  style for overlaying RESULT's fitted RF center on a response plot:", "    - solid green  (\"usable\")             usableCenter && ~edgeWarning", "    - dashed amber (\"at grid edge,", "                     uncertain\")           usableCenter && edgeWarning", "    - solid olive  (\"flagged not usable\")  ~usableCenter"], "lines": 32, "calls": [], "calledBy": ["VisualAnalysisGUI", "runInspectionTests"]}, {"name": "generateSimulatedAnalysisDatasets", "qualified": "generateSimulatedAnalysisDatasets", "path": "tests/generateSimulatedAnalysisDatasets.m", "category": "Tests & simulated data", "signature": "function manifest = generateSimulatedAnalysisDatasets(outputDirectory)", "doc": ["Create paired runData and WaveSurfer H5s.", "The five recordings share a known RF center at azimuth +5 degrees and", "elevation -5 degrees. Files use the minimal HDF5 layout consumed by the", "laboratory loadws -> WaveSurfer loadDataFile pipeline."], "lines": 303, "calls": ["analysisOptionsForRun", "defaultConfig"], "calledBy": []}, {"name": "runAnalysisTests", "qualified": "runAnalysisTests", "path": "tests/runAnalysisTests.m", "category": "Tests & simulated data", "signature": "function runAnalysisTests", "doc": ["Exercise every quick-analysis estimator on synthetic spikes."], "lines": 385, "calls": ["alignRecordedStimuli", "analysisOptionsForRun", "analyzeSpikeReceptiveField", "consensusReceptiveField", "defaultConfig", "detectedH5ForRun", "emptyAnalysisResult", "getSpikes", "loadRun", "movingBarSpikePositions", "preprocessForAnalysis"], "calledBy": []}, {"name": "runGeneratorTests", "qualified": "runGeneratorTests", "path": "tests/runGeneratorTests.m", "category": "Tests & simulated data", "signature": "function runGeneratorTests", "doc": ["Validate all sequence generators without display hardware."], "lines": 211, "calls": ["assessPresentationQuality", "barRectanglePx", "circularApertureGeometry", "circularCoreApertureGeometry", "defaultConfig", "detectLatestWaveSurferFile", "emptyAnalysisResult", "estimateDuration", "generateSequence", "loadGuiConfig", "protocolConfigKey", "saveGuiConfig", "stimulusRunFilename", "validateConfig"], "calledBy": []}, {"name": "runInspectionTests", "qualified": "runInspectionTests", "path": "tests/runInspectionTests.m", "category": "Tests & simulated data", "signature": "function runInspectionTests", "doc": ["Exercise the Vm/trial and response-inspection helpers.", "  Covers vstim.buildTrialInspection, vstim.analyzeMovingBarInspection,", "  vstim.analyzeGaborMapInspection, vstim.detectBurstSpikes, and", "  vstim.rfOverlayStyle - the computational products behind", "  VisualAnalysisGUI's Response/RF and Vm/Trials views.", "  GUI rendering itself (uiaxes construction, layout, callbacks) is not", "  covered here: it was verified manually by driving a live"], "lines": 285, "calls": ["alignRecordedStimuli", "analysisOptions", "analyzeGaborMapInspection", "analyzeMovingBarInspection", "analyzeSpikeReceptiveField", "buildTrialInspection", "defaultConfig", "detectBurstSpikes", "preprocessForAnalysis", "rfOverlayStyle"], "calledBy": []}, {"name": "runPresentationTests", "qualified": "runPresentationTests", "path": "tests/runPresentationTests.m", "category": "Tests & simulated data", "signature": "function runPresentationTests", "doc": ["Exercise the MATLAB side of the PsychoPy presenter.", "  1. vstim.buildRenderPlan reproduces the former drawStimulus geometry.", "  2. Psychtoolbox-era settings migrate (screens, geometry correction).", "  3. End to end: vstim.runProtocol drives the real Python presenter with", "     its simulated back end (virtual clock, no window, no serial port)", "     for every protocol, plus cancel, failure and dropped-frame runs.", "  Part 3 needs a Python >= 3.8 on the PATH (or VSTIM_PYTHON); PsychoPy is"], "lines": 300, "calls": ["buildRenderPlan", "checkPresentationSupport", "circularApertureGeometry", "defaultConfig", "generateSequence", "loadGuiConfig", "loadRun", "mappingLimits", "migrateDisplaySettings", "protocolConfigKey", "psychtoolboxToPsychoPyScreen", "runProtocol", "visualGeometry"], "calledBy": []}, {"name": "validateSimulatedAnalysisDatasets", "qualified": "validateSimulatedAnalysisDatasets", "path": "tests/validateSimulatedAnalysisDatasets.m", "category": "Tests & simulated data", "signature": "function validation = validateSimulatedAnalysisDatasets(datasetDirectory)", "doc": ["Run the real H5-to-RF path on test files."], "lines": 41, "calls": ["analysisOptionsForRun", "analyzeSpikeReceptiveField", "loadRun", "loadWaveSurferForAnalysis", "preprocessForAnalysis"], "calledBy": []}, {"name": "adjustVoltage", "qualified": "adjustVoltage", "path": "vendor/in_vivo_patch/toolbox/utilities/adjustVoltage.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function data = adjustVoltage(data, expected_spike_threshold)", "doc": ["Adjust provided voltage trace by shifting the empirical threshold (and", "surrounding voltage) to match theoretical/expected th."], "lines": 85, "calls": ["getThresholds"], "calledBy": ["preprocess", "preprocessForAnalysis"]}, {"name": "extractPlateausBetter", "qualified": "extractPlateausBetter", "path": "vendor/in_vivo_patch/toolbox/detect/extractPlateausBetter.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function data = extractPlateausBetter(data, event_thresh)", "doc": ["Get plateaus from provided dataset.", "Data must have been preprocessed before being passed to", "EXTRACTPLATEAUS.", "Returns a struct"], "lines": 130, "calls": [], "calledBy": ["preprocess"]}, {"name": "filterVmPSPs", "qualified": "filterVmPSPs", "path": "vendor/in_vivo_patch/toolbox/filter/filterVmPSPs.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function data = filterVmPSPs(data)", "doc": ["Apply filter to get EPSPs"], "lines": 8, "calls": [], "calledBy": ["preprocess"]}, {"name": "filterVmPlateaus", "qualified": "filterVmPlateaus", "path": "vendor/in_vivo_patch/toolbox/filter/filterVmPlateaus.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function data = filterVmPlateaus(data)", "doc": ["Filter voltage to find plateaus"], "lines": 17, "calls": [], "calledBy": ["preprocess"]}, {"name": "getSpikes", "qualified": "getSpikes", "path": "vendor/in_vivo_patch/toolbox/detect/getSpikes.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function [pks, spikes, half_widths, proms] = getSpikes(volt, FS)", "doc": [], "lines": 6, "calls": [], "calledBy": ["removeSpikes", "runAnalysisTests"]}, {"name": "getThresholds", "qualified": "getThresholds", "path": "vendor/in_vivo_patch/toolbox/detect/getThresholds.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function thresholds = getThresholds(volt)", "doc": ["Uses dvdt to detect thresholds", "Returns threshold indices"], "lines": 31, "calls": [], "calledBy": ["adjustVoltage", "removeSpikes"]}, {"name": "getVmMode", "qualified": "getVmMode", "path": "vendor/in_vivo_patch/toolbox/quant/getVmMode.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function vm_mode = getVmMode(data)", "doc": ["Returns Vm mode"], "lines": 9, "calls": [], "calledBy": ["preprocess"]}, {"name": "loadCropTable", "qualified": "loadCropTable", "path": "vendor/in_vivo_patch/toolbox/utilities/loadCropTable.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function tbl = loadCropTable()", "doc": ["Load the recordings QC table used to crop/exclude sweeps.", "  Returns a table with an 'id' key (<date><pipette>_<sweep>) plus the", "  new_start / new_end / include columns consumed by validateDataset.", "  Returns an empty table (cropping disabled) if the file or required", "  columns are missing."], "lines": 41, "calls": [], "calledBy": ["preprocess"]}, {"name": "loadDataFile", "qualified": "loadDataFile", "path": "vendor/in_vivo_patch/toolbox/io/ws/loadDataFile.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function dataFileAsStruct = loadDataFile(filename, formatString, tMin, tMax, minSweepIndex, maxSweepIndex)", "doc": ["loadDataFile Loads WaveSurfer data into Matlab.", "  loadDataFile(filename)", "      Loads the indicated WaveSurfer .h5 file.  The returned data is a", "      structure array with one element per sweep in the data file.", "  loadDataFile(filename, formatString)", "      Returns the sweeps in a format indicated by formatString, which can"], "lines": 368, "calls": ["scaledDoubleAnalogDataFromRaw", "scaledSingleAnalogDataFromRaw"], "calledBy": ["loadws"]}, {"name": "loadws", "qualified": "loadws", "path": "vendor/in_vivo_patch/toolbox/io/loadws.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function data = loadws(wspath)", "doc": ["Load and simplify WaveSurfer data file into a compact struct.", "  data = loadws(wspath) loads a WaveSurfer data file specified by", "  wspath (file or folder input accepted by dir) and returns a simplified", "  scalar struct with three main fields:", "    data.ai   — struct of analog channels (volt, curr, locomotion, lfp, opto)", "    data.di   — struct of digital channels (screen, licks, cam, opto, rew_win, valve, distractor)", "    data.meta — metadata (date, id, pipette, sweep, start, samples, fs, time, isStimEnabled, fpath, wavesurfer_version)"], "lines": 167, "calls": ["loadDataFile"], "calledBy": ["loadWaveSurferForAnalysis"]}, {"name": "matchThresholdsToPeaks", "qualified": "matchThresholdsToPeaks", "path": "vendor/in_vivo_patch/toolbox/utilities/matchThresholdsToPeaks.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function [keepIdx, noiseIdx, pairs] = matchThresholdsToPeaks(thresholds, peakLocs, Fs, varargin)", "doc": ["One-to-one matching of dv/dt thresholds to spike peaks.", "Inputs", "  thresholds : vector of sample indices where dv/dt crossed the criterion", "  peakLocs   : vector of sample indices of spike peaks (from findpeaks)", "  Fs         : sampling rate in Hz", "Name-Value pairs (all optional)"], "lines": 144, "calls": [], "calledBy": ["removeSpikes"]}, {"name": "preprocess", "qualified": "preprocess", "path": "vendor/in_vivo_patch/toolbox/preprocess/preprocess.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function data = preprocess(data, type, force)", "doc": ["Apply standard preprocessing to a dataset struct.", "  [data, status] = preprocess(data, type, force)", "  Inputs", "  ------", "  data  : struct with fields like data.meta.fs, data.ai.volt, etc.", "  type  : \"sweep\" (default) or \"agg\""], "lines": 148, "calls": ["adjustVoltage", "extractPlateausBetter", "filterVmPSPs", "filterVmPlateaus", "getVmMode", "loadCropTable", "removeSpikes", "validateDataset"], "calledBy": []}, {"name": "removeSpikes", "qualified": "removeSpikes", "path": "vendor/in_vivo_patch/toolbox/preprocess/removeSpikes.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function data = removeSpikes(data, force)", "doc": ["Remove spikes from voltage trace"], "lines": 64, "calls": ["getSpikes", "getThresholds", "matchThresholdsToPeaks"], "calledBy": ["preprocess", "preprocessForAnalysis"]}, {"name": "scaledDoubleAnalogDataFromRaw", "qualified": "scaledDoubleAnalogDataFromRaw", "path": "vendor/in_vivo_patch/toolbox/io/ws/scaledDoubleAnalogDataFromRaw.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function scaledData = scaledDoubleAnalogDataFromRaw(dataAsADCCounts, channelScales, scalingCoefficients)", "doc": ["Function to convert raw ADC data as int16s to doubles, taking to the", "per-channel scaling factors into account.", "  scalingCoefficients: nScans x nChannels int16 array", "  channelScales:  1 x nChannels double array, each element having", "                  (implicit) units of V/(native unit), where each", "                  channel has its own native unit.", "  scalingCoefficients: nCoefficients x nChannels  double array,"], "lines": 33, "calls": [], "calledBy": ["loadDataFile", "scaledDoubleAnalogDataFromRawMexAppleSilicon"]}, {"name": "scaledSingleAnalogDataFromRaw", "qualified": "scaledSingleAnalogDataFromRaw", "path": "vendor/in_vivo_patch/toolbox/io/ws/scaledSingleAnalogDataFromRaw.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function scaledData = scaledSingleAnalogDataFromRaw(dataAsADCCounts, channelScales, scalingCoefficients)", "doc": ["Function to convert raw ADC data as int16s to singles, taking to the", "per-channel scaling factors into account.", "  scalingCoefficients: nScans x nChannels int16 array", "  channelScales:  1 x nChannels double array, each element having", "                  (implicit) units of V/(native unit), where each", "                  channel has its own native unit.", "  scalingCoefficients: nCoefficients x nChannels  double array,"], "lines": 33, "calls": [], "calledBy": ["loadDataFile"]}, {"name": "validateDataset", "qualified": "validateDataset", "path": "vendor/in_vivo_patch/toolbox/utilities/validateDataset.m", "category": "Vendored in_vivo_patch toolbox", "signature": "function [data, status] = validateDataset(data, tbl)", "doc": ["Returns false if dataset should be excluded,", "otherwise true.", "  Applies exclusion rules (multi-sweep, stimulation enabled) and", "  optionally crops traces based on the recordings QC table.", "  Crop window convention (include-driven model):", "    include == 0          -> sweep excluded entirely", "    new_start NaN or -1    -> natural start (no crop on that side)"], "lines": 149, "calls": [], "calledBy": ["preprocess"]}]}</script>
+<script>
+(function(){
+  const data = JSON.parse(document.getElementById('index-data').textContent);
+  const byName = Object.fromEntries(data.functions.map(f => [f.name, f]));
+  const ref = document.getElementById('ref');
+  const chipsEl = document.getElementById('chips');
+  const q = document.getElementById('q');
+  let activeCat = null;
+
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const link = n => byName[n] ? `<a href="#fn-${n}" data-jump="${n}">${esc(n)}</a>` : esc(n);
+
+  function card(f){
+    const calls = f.calls.length ? f.calls.map(link).join('') : '<span class="none">none (leaf)</span>';
+    const by = f.calledBy.length ? f.calledBy.map(link).join('')
+      : (f.path.startsWith('+vstim/') ? '<span class="tag warn">no callers in repo</span>' : '<span class="none">entry point / external</span>');
+    return `<div class="fncard" id="fn-${f.name}">
+      <div class="top"><span class="nm">${esc(f.qualified)}</span><span class="meta">${f.lines} lines</span></div>
+      <div class="path">${esc(f.path)}</div>
+      ${f.signature ? `<div class="sig">${esc(f.signature)}</div>` : ''}
+      <div class="doc">${f.doc.length ? esc(f.doc.join(' ')) : '<span class="none">No header comment.</span>'}</div>
+      <div class="rel"><b>Calls</b>${calls}</div>
+      <div class="rel"><b>Called by</b>${by}</div>
+    </div>`;
+  }
+
+  function render(){
+    const term = q.value.trim().toLowerCase();
+    let html = '', shown = 0;
+    for (const cat of data.categories){
+      if (activeCat && cat !== activeCat) continue;
+      const fs = data.functions.filter(f => f.category === cat && (!term ||
+        (f.name + ' ' + f.path + ' ' + f.doc.join(' ') + ' ' + f.signature).toLowerCase().includes(term)));
+      if (!fs.length) continue;
+      shown += fs.length;
+      html += `<div class="catblock"><h3>${esc(cat)} <span class="count">${fs.length}</span></h3><div class="fncards">${fs.map(card).join('')}</div></div>`;
+    }
+    ref.innerHTML = html || '<div class="empty">No functions match.</div>';
+  }
+
+  ['All', ...data.categories].forEach(c => {
+    const el = document.createElement('span');
+    el.className = 'chip' + (c === 'All' ? ' on' : '');
+    el.textContent = c;
+    el.onclick = () => {
+      activeCat = c === 'All' ? null : c;
+      chipsEl.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === el));
+      render();
+    };
+    chipsEl.appendChild(el);
+  });
+  q.addEventListener('input', render);
+  render();
+
+  function jump(name){
+    if (!byName[name]) return;
+    if (activeCat && byName[name].category !== activeCat || q.value){
+      activeCat = null; q.value = '';
+      chipsEl.querySelectorAll('.chip').forEach((x,i) => x.classList.toggle('on', i === 0));
+      render();
+    }
+    const el = document.getElementById('fn-' + name);
+    if (!el) return;
+    el.scrollIntoView({behavior:'smooth', block:'center'});
+    el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400);
+    history.replaceState(null, '', '#fn-' + name);
+  }
+  document.addEventListener('click', e => {
+    const a = e.target.closest('[data-jump]');
+    if (a){ e.preventDefault(); jump(a.dataset.jump); return; }
+    const c = e.target.closest('code.fn');
+    if (c){ jump(c.textContent.trim()); }
+  });
+  // un-link code.fn names that are not in the index, so they don't look clickable
+  document.querySelectorAll('code.fn').forEach(c => { if (!byName[c.textContent.trim()]) c.classList.remove('fn'); });
+  if (location.hash.startsWith('#fn-')) setTimeout(() => jump(location.hash.slice(4)), 50);
+})();
+</script>
+</body>
+</html>

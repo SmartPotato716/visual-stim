@@ -22,7 +22,8 @@ for i = 1:numel(names)
     vstim.validateConfig(protocolConfigs.(names{i}));
 end
 
-guiConfig.schemaVersion = "2.0.0";
+% 3.0.0: PsychoPy screen numbering and warpMode display settings.
+guiConfig.schemaVersion = "3.0.0";
 guiConfig.savedAt = datetime('now');
 guiConfig.platform = string(computer);
 guiConfig.matlabRelease = string(version('-release'));

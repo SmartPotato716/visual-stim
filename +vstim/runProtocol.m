@@ -1,57 +1,44 @@
-function runData = runProtocol(cfg, guiMouseCancelOptions, progressFcn)
-%RUNPROTOCOL Generate and present one complete Psychtoolbox experiment.
-% WaveSurfer should already be acquiring. The function always attempts to
-% leave the Arduino TTL low and saves partial data after an abort or error.
-% guiMouseCancelOptions uses raw mouse-button polling through Screen so the
-% GUI cancel control does not require MATLAB callbacks during presentation.
-% progressFcn is an optional lightweight GUI repaint hook called at 1 Hz.
+function runData = runProtocol(cfg, cancelRequestedFcn, progressFcn)
+%RUNPROTOCOL Generate and present one complete experiment with PsychoPy.
+% WaveSurfer should already be acquiring. MATLAB validates the settings,
+% generates the balanced sequence and all stimulus geometry; a PsychoPy
+% child process (python/vstim_present) opens the stimulus display, draws
+% the plan, drives the Arduino TTL and returns every flip timestamp.
+%
+%   1. start the presenter; it opens the display and measures the refresh
+%   2. generate the sequence for that refresh rate and window size
+%   3. send the pixel-space render plan (vstim.buildRenderPlan); present
+%   4. merge the timestamps into runData and save it
+%
+% The run is saved after completion, cancel or error, and the TTL is left
+% low. MATLAB stays responsive throughout: cancelRequestedFcn (optional)
+% is polled about 20 times a second and should return true once the
+% experimenter pressed Cancel run; progressFcn (optional) is a lightweight
+% GUI repaint hook called about four times a second.
+%
+% Test hooks (environment variables): VSTIM_PRESENTER_BACKEND=simulated
+% runs the presenter with a virtual clock and no window; VSTIM_SIMULATION
+% holds JSON options for it (frameRateHz, dropFlips, failAtTrial).
 
-if nargin < 2
-    guiMouseCancelOptions = false;
+if nargin < 2 || ~isa(cancelRequestedFcn, 'function_handle')
+    cancelRequestedFcn = [];
 end
 if nargin < 3
     progressFcn = [];
 end
-if ~isempty(progressFcn) && ~isa(progressFcn,'function_handle')
+if ~isempty(progressFcn) && ~isa(progressFcn, 'function_handle')
     error('vstim:InvalidProgressFunction', ...
         'The presentation progress function must be a function handle.')
-end
-guiCancelTargetBoundsPx = [];
-if isstruct(guiMouseCancelOptions)
-    guiMouseCancelEnabled = isfield(guiMouseCancelOptions,'enabled') && ...
-        isscalar(guiMouseCancelOptions.enabled) && ...
-        logical(guiMouseCancelOptions.enabled);
-    if isfield(guiMouseCancelOptions,'targetBoundsPx')
-        guiCancelTargetBoundsPx = ...
-            double(guiMouseCancelOptions.targetBoundsPx(:)');
-        if numel(guiCancelTargetBoundsPx) ~= 4 || ...
-                any(~isfinite(guiCancelTargetBoundsPx))
-            error('vstim:InvalidCancelTarget', ...
-                'GUI cancel target bounds must contain four finite values.')
-        end
-    end
-else
-    guiMouseCancelEnabled = logical(guiMouseCancelOptions);
 end
 
 cfg = vstim.normalizeDisplayGeometry(cfg);
 vstim.validateConfig(cfg);
-if isempty(which('PsychDefaultSetup')) || isempty(which('Screen'))
-    error('vstim:PsychtoolboxNotConfigured', ...
-        ['Psychtoolbox is not available on the MATLAB path. Run ' ...
-         'installVisualStim once, then reopen the GUI.'])
-end
-% GUI runs use the raw mouse cancellation path and deliberately make no
-% PsychHID, KbCheck, or keyboard-queue calls. On affected Windows machines a
-% keyboard probe can block indefinitely instead of returning an error.
-if guiMouseCancelEnabled
-    keyboardAvailable = false;
-    keyboardPreflightDiagnostic = ...
-        "Skipped because GUI mouse cancellation is enabled.";
-    fprintf('[vstim] GUI mouse-cancel mode: all keyboard calls skipped.\n');
-else
-    [keyboardAvailable, keyboardPreflightDiagnostic] = ...
-        vstim.checkKeyboardAccess;
+vstim.checkPresentationSupport(cfg);
+installation = vstim.loadInstallationConfig();
+backend = presenterBackend();
+[pythonExecutable, pythonSource] = vstim.presenterPythonExecutable(installation);
+if backend == "psychopy"
+    requireVerifiedRendering(cfg, installation);
 end
 if ~exist(cfg.session.outputDirectory, 'dir')
     mkdir(cfg.session.outputDirectory);
@@ -63,703 +50,483 @@ runData.status.startedAt = datetime('now');
 runData.status.completed = false;
 runData.status.aborted = false;
 runData.status.message = "";
-runData.display.platformTimingWarning = vstim.platformTimingWarning;
-if strlength(runData.display.platformTimingWarning) > 0
-    warning('vstim:PlatformTimingRisk','%s', ...
-        runData.display.platformTimingWarning)
+runData.display.presentationBackend = backend;
+runData.display.pythonExecutable = pythonExecutable;
+runData.display.pythonExecutableSource = pythonSource;
+runData.display.guiCancelEnabled = ~isempty(cancelRequestedFcn);
+runData.display.guiCancelInputMode = "disabled";
+if ~isempty(cancelRequestedFcn)
+    runData.display.guiCancelInputMode = "matlab_gui_button_via_presenter_stdin";
 end
-
-fprintf('[vstim] Initializing Psychtoolbox display settings...\n');
-if guiMouseCancelEnabled
-    % PsychDefaultSetup level 1 and above calls KbName. Reproduce only the
-    % normalized 0-1 color-range setting needed by this package.
-    PsychDefaultSetup(0);
-    global psych_default_colormode
-    psych_default_colormode = 1;
-else
-    PsychDefaultSetup(2);
+runData.display.guiProgressUpdateHz = 4*double(~isempty(progressFcn));
+runData.display.guiProgressDiagnostic = "";
+runData.sync.enabled = logical(cfg.sync.enabled);
+runData.sync.device = syncDevice(cfg.sync);
+if runData.sync.device == "nidaq"
+    runData.sync.nidaqLine = string(cfg.sync.nidaqLine);
 end
-Screen('Preference', 'SkipSyncTests', double(cfg.display.skipSyncTests));
-Screen('Preference', 'VisualDebugLevel', 1);
-Screen('Preference', 'Verbosity', 1);
+runData.sync.port = cfg.sync.port;
+runData.sync.baudRate = cfg.sync.baudRate;
+runData.sync.startedLow = true;
+runData.sync.endedLow = false;
 
-win = [];
-ttl = [];
-keyboardQueueCreated = false;
-keyboardFallbackPolling = false;
-escapeKey = [];
+workDirectory = string(tempname);
+mkdir(workDirectory);
+workCleanup = onCleanup(@() removeDirectory(workDirectory));
+requestFile = fullfile(workDirectory, "request.json");
+planFile = fullfile(workDirectory, "plan.json");
+resultFile = fullfile(workDirectory, "result.json");
+logFile = fullfile(workDirectory, "presenter.log");
+writeJson(requestFile, presenterRequest(cfg, installation, resultFile, backend));
+
+wait = struct('cancelFcn', {cancelRequestedFcn}, 'progressFcn', {progressFcn}, ...
+    'cancelSent', false, 'lastRepaint', tic, 'progressTrial', 0, ...
+    'backlog', {{}});
+presenter = [];
+sequence = [];
+frameValues = {};
+display = struct();
+presenterError = "";
 try
-    screens = Screen('Screens');
-    if isempty(cfg.display.screenNumber)
-        screenNumber = max(screens);
-    else
-        screenNumber = cfg.display.screenNumber;
-    end
+    fprintf('[vstim] Starting the PsychoPy presenter (%s)...\n', backend);
+    presenter = vstim.PresenterProcess(pythonExecutable, ...
+        ["present", "--request", requestFile, "--backend", backend], logFile);
+    [message, wait] = awaitPresenter(presenter, "ready", 180, wait);
 
-    screenRect = Screen('Rect', screenNumber);
-    cfg.display.resolutionPx = [RectWidth(screenRect), RectHeight(screenRect)];
-
-    % Sparse-noise constraint solving is independent of measured refresh
-    % rate. Generate it before opening fullscreen, but after querying the
-    % real pixel resolution needed for square-pixel grid geometry.
-    prebuiltSequence = [];
-    if cfg.protocol == "Sparse noise"
-        prebuiltSequence = vstim.generateSequence(cfg, 60);
+    if message.event == "ready"
+        display = message.display;
+        ifi = double(display.ifiSec);
+        frameRate = 1/ifi;
+        windowSizePx = double(display.windowSizePx(:)');
+        fprintf('[vstim] Display open: %dx%d px at %.3f Hz; generating sequence...\n', ...
+            windowSizePx, frameRate);
+        if any(windowSizePx ~= double(cfg.display.resolutionPx(:)'))
+            runData.display.resolutionWarning = sprintf( ...
+                ['PsychoPy opened a %dx%d window, but the configuration ' ...
+                 'expected %dx%d. The sequence used the actual window.'], ...
+                windowSizePx, double(cfg.display.resolutionPx(:)'));
+            warning('vstim:ResolutionMismatch', '%s', ...
+                runData.display.resolutionWarning)
+        end
+        % Generate after the display is open, for its measured refresh rate
+        % and real pixel size, as the Psychtoolbox version did.
+        cfg.display.resolutionPx = windowSizePx;
         runData.params = cfg;
-    end
-
-    PsychImaging('PrepareConfiguration');
-    if cfg.display.geometryCorrectionEnabled
-        calibrationFile = char(cfg.display.geometryCalibrationFile);
-        if ~isfile(calibrationFile)
-            error('vstim:MissingGeometryCalibration', ...
-                'Psychtoolbox geometry calibration file not found: %s', ...
-                calibrationFile)
-        end
-        PsychImaging('AddTask', 'AllViews', 'GeometryCorrection', ...
-            calibrationFile);
-    end
-    fprintf('[vstim] Opening stimulus window on Screen %d...\n', ...
-        screenNumber);
-    [win, winRect] = PsychImaging('OpenWindow', screenNumber, ...
-        cfg.display.backgroundGray);
-    fprintf('[vstim] Stimulus window opened; preparing sequence...\n');
-    if guiMouseCancelEnabled
-        % Keep the pointer visible on the separate GUI display so the red
-        % Cancel run control remains easy to target.
-        ShowCursor;
-    else
-        HideCursor;
-    end
-    Priority(MaxPriority(win));
-    % One alpha-compositing mode is used for the whole run. Gabor contrast
-    % and inverse masking therefore use the same aperture alpha profile,
-    % without changing OpenGL blend state on individual frames.
-    Screen('BlendFunction', win, 'GL_SRC_ALPHA', ...
-        'GL_ONE_MINUS_SRC_ALPHA');
-    ifi = Screen('GetFlipInterval', win);
-    frameRate = 1/ifi;
-    geometry = vstim.visualGeometry(winRect, cfg);
-    if cfg.protocol == "Sparse noise"
-        sequence = prebuiltSequence;
-        sequence.nominalFrameRate = frameRate;
-        sequence.trials.durationSec(:) = ...
-            round(cfg.stimulus.patternDurationSec*frameRate)/frameRate;
-        sequence.estimatedDurationSec = sum(sequence.trials.durationSec + ...
-            sequence.trials.interStimulusSec);
-    else
         sequence = vstim.generateSequence(cfg, frameRate);
-    end
-    runData.sequence = sequence;
-    runData.sequence.estimatedStimulusDurationSec = ...
-        sequence.estimatedDurationSec;
-    runData.sequence.estimatedTotalDurationSec = ...
-        sequence.estimatedDurationSec + cfg.display.preRunBlankSec + ...
-        cfg.display.postRunBlankSec;
-    runData.display.ifiSec = ifi;
-    runData.display.measuredFrameRate = frameRate;
-    runData.display.windowRect = winRect;
-    runData.display.geometryCorrectionEnabled = ...
-        cfg.display.geometryCorrectionEnabled;
-    runData.display.geometryCalibrationFile = ...
-        cfg.display.geometryCalibrationFile;
-    runData.display.geometry = rmfield(geometry, ...
-        {'degToPxX', 'degToPxY', 'sizeDegToPx'});
-    runData.display.keyboardAccessAvailable = keyboardAvailable;
-    runData.display.keyboardInputMode = "disabled_by_gui_mouse_mode";
-    runData.display.keyboardPreflightDiagnostic = ...
-        keyboardPreflightDiagnostic;
-    runData.display.keyboardDiagnostic = "";
-    runData.display.guiCancelEnabled = guiMouseCancelEnabled;
-    runData.display.guiCancelPollingHz = 20;
-    runData.display.guiCancelInputMode = "disabled";
-    runData.display.guiCancelDiagnostic = "";
-    runData.display.guiCancelTargetBoundsPx = ...
-        guiCancelTargetBoundsPx;
-    runData.display.guiProgressUpdateHz = double(~isempty(progressFcn));
-    runData.display.guiProgressUpdateCount = 0;
-    runData.display.guiProgressMaximumUpdateSec = 0;
-    runData.display.guiProgressDiagnostic = "";
-    guiCancelPollStride = max(1, ...
-        round(frameRate/runData.display.guiCancelPollingHz));
-    if any(cfg.protocol == ["Fast Gabor tiling", "Targeted Gabor grid", ...
-            "Gabor + inverse stimuli"])
-        pxPerDeg = geometry.pixelsPerDegAtCenter;
-        geometry.aperture = vstim.circularApertureGeometry( ...
-            cfg.stimulus.diameterDeg, cfg.stimulus.edgeBlurDeg, pxPerDeg);
-        % The transition spans edgeBlurDeg and is centered on the nominal
-        % radius diameterDeg/2, so diameterDeg is the 50% contour.
-        % A 0.5 premultiplier makes the requested value correspond to
-        % conventional Michelson contrast.
-        geometry.gaborTexture = ...
-            CreateProceduralSmoothedApertureSineGrating(win, ...
-            geometry.aperture.supportDiameterPx, ...
-            geometry.aperture.supportDiameterPx, ...
-            [cfg.display.backgroundGray ...
-            cfg.display.backgroundGray cfg.display.backgroundGray 1], ...
-            geometry.aperture.outerRadiusPx, 0.5, ...
-            geometry.aperture.edgeBlurPx, 1, 1);
-        runData.display.gaborAperture = geometry.aperture;
-        if cfg.protocol == "Gabor + inverse stimuli"
-            geometry.inverseAperture = vstim.circularCoreApertureGeometry( ...
-                cfg.stimulus.inverseDiameterDeg, ...
-                cfg.stimulus.edgeBlurDeg, pxPerDeg);
-            geometry.inverseTexture = ...
-                CreateProceduralSmoothedApertureSineGrating(win, ...
-                geometry.inverseAperture.supportDiameterPx, ...
-                geometry.inverseAperture.supportDiameterPx, ...
-                [cfg.display.backgroundGray cfg.display.backgroundGray ...
-                cfg.display.backgroundGray 1], ...
-                geometry.inverseAperture.outerRadiusPx, 0.5, ...
-                geometry.inverseAperture.edgeBlurPx, 1, 1);
-            runData.display.inverseAperture = geometry.inverseAperture;
-            runData.display.inverseDiameterDefinition = ...
-                "fully gray core; edge blur extends outward";
-            geometry.fullFieldGratingTexture = CreateProceduralSineGrating( ...
-                win, RectWidth(winRect), RectHeight(winRect), ...
-                [cfg.display.backgroundGray cfg.display.backgroundGray ...
-                cfg.display.backgroundGray 1], inf, 0.5);
-            geometry.fullFieldGratingRect = winRect;
-            geometry.fullFieldRotationMode = ...
-                kPsychUseTextureMatrixForRotation;
+        runData.sequence = sequence;
+        runData.sequence.estimatedStimulusDurationSec = ...
+            sequence.estimatedDurationSec;
+        runData.sequence.estimatedTotalDurationSec = ...
+            sequence.estimatedDurationSec + cfg.display.preRunBlankSec + ...
+            cfg.display.postRunBlankSec;
+        expectedFrames = max(1, round(double(sequence.trials.durationSec)/ifi));
+        if any(expectedFrames < 2)
+            error('vstim:StimulusTooShortForFrameTTL', ...
+                ['Every stimulus must last at least two display frames when ' ...
+                 'using one-frame TTL pulses. Increase its duration to at ' ...
+                 'least %.4f seconds for this display.'], 2*ifi)
         end
-    end
-
-    nTrials = height(sequence.trials);
-    presentation = table((1:nTrials)', nan(nTrials,1), nan(nTrials,1), ...
-        nan(nTrials,1), nan(nTrials,1), zeros(nTrials,1), false(nTrials,1), ...
-        strings(nTrials,1), 'VariableNames', {'trialIndex', 'flipOnsetSec', ...
-        'flipOffsetSec', 'ttlHighSec', 'ttlLowSec', 'framesPresented', ...
-        'completed', 'message'});
-    presentation.frameFlipTimesSec = cell(nTrials, 1);
-    presentation.frameValues = cell(nTrials, 1);
-    presentation.missedFlipCount = zeros(nTrials, 1);
-    presentation.maximumMissSec = zeros(nTrials, 1);
-    presentation.longFrameIntervalCount = zeros(nTrials, 1);
-    presentation.estimatedDroppedRefreshCount = zeros(nTrials, 1);
-    presentation.maximumFrameIntervalSec = zeros(nTrials, 1);
-    presentation.actualInterStimulusSec = nan(nTrials, 1);
-    runData.presentation = presentation;
-    runData.blank.pre.requestedSec = cfg.display.preRunBlankSec;
-    runData.blank.pre.startedSec = NaN;
-    runData.blank.pre.endedSec = NaN;
-    runData.blank.pre.actualSec = NaN;
-    runData.blank.pre.flipTimesSec = [];
-    runData.blank.pre.missedDeadlineCount = 0;
-    runData.blank.post.requestedSec = cfg.display.postRunBlankSec;
-    runData.blank.post.startedSec = NaN;
-    runData.blank.post.endedSec = NaN;
-    runData.blank.post.actualSec = NaN;
-    runData.blank.post.flipTimesSec = [];
-    runData.blank.post.missedDeadlineCount = 0;
-    runData.display.hiddenWarmupTrialIndices = [];
-    runData.display.hiddenWarmupFlipTimesSec = [];
-    runData.display.hiddenWarmupMissedDeadlineCount = 0;
-    runData.sync.enabled = logical(cfg.sync.enabled);
-    runData.sync.mode = sequence.ttlMode;
-    runData.sync.modeReason = sequence.ttlModeReason;
-    runData.sync.onsetPulseFrames = 1;
-    runData.sync.expectedOnsetPulseSec = ifi;
-    runData.sync.timestampsRepresentPhysicalCommands = ...
-        logical(cfg.sync.enabled);
-    runData.sync.port = cfg.sync.port;
-    runData.sync.baudRate = cfg.sync.baudRate;
-    runData.sync.startedLow = true;
-    runData.sync.endedLow = false;
-
-    fprintf('[vstim] Sequence ready; initializing TTL and cancel control...\n');
-    expectedFramesPerTrial = max(1, ...
-        round(double(sequence.trials.durationSec)/ifi));
-    if any(expectedFramesPerTrial < 2)
-        error('vstim:StimulusTooShortForFrameTTL', ...
-            ['Every stimulus must last at least two display frames when ' ...
-             'using one-frame TTL pulses. Increase its duration to at ' ...
-             'least %.4f seconds for this display.'], 2*ifi)
-    end
-    ttl = vstim.TTLController(cfg.sync);
-    if keyboardAvailable
-        escapeKey = KbName('ESCAPE');
-        escapeKeys = zeros(1,256);
-        escapeKeys(escapeKey) = 1;
-        % KbCheck can synchronously reinitialize PsychHID and has produced
-        % 0.2-0.8 second stalls inside otherwise on-time stimulus runs. A
-        % background keyboard queue moves that work before presentation and
-        % makes per-frame Escape checks nonblocking.
-        try
-            KbQueueCreate([],escapeKeys);
-            KbQueueStart;
-            KbQueueFlush;
-            KbQueueCheck; % Prime before the first stimulus flip.
-            keyboardQueueCreated = true;
-            runData.display.keyboardAccessAvailable = true;
-            runData.display.keyboardInputMode = "asynchronous_queue";
-        catch keyboardQueueError
-            keyboardQueueCreated = false;
-            % Some older/platform-specific Psychtoolbox installations cannot
-            % create a queue. Prime KbCheck before presentation so any HID
-            % initialization stall occurs while the screen is still gray,
-            % then poll only at 10 Hz. If that also fails on Windows,
-            % presentation continues without keyboard input.
-            try
-                KbQueueRelease;
-            catch
-            end
-            try
-                clear KbCheck
-                KbCheck;
-                keyboardFallbackPolling = true;
-                keyboardPollStride = max(1,round(frameRate/10));
-                runData.display.keyboardAccessAvailable = true;
-                runData.display.keyboardInputMode = ...
-                    "primed_10_Hz_polling";
-                runData.display.keyboardQueueWarning = ...
-                    string(keyboardQueueError.message);
-            catch keyboardPollingError
-                if ~ispc
-                    rethrow(keyboardPollingError)
-                end
-                keyboardAvailable = false;
-                runData.display.keyboardAccessAvailable = false;
-                runData.display.keyboardInputMode = ...
-                    "disabled_unavailable";
-                runData.display.keyboardDiagnostic = ...
-                    string(keyboardPollingError.message);
-                runData.display.keyboardQueueWarning = ...
-                    string(keyboardQueueError.message);
+        [plan, frameValues, planInfo] = vstim.buildRenderPlan(cfg, sequence, display);
+        runData.display.geometry = planInfo.geometry;
+        for name = ["gaborAperture", "inverseAperture", "inverseDiameterDefinition"]
+            if isfield(planInfo, name)
+                runData.display.(name) = planInfo.(name);
             end
         end
-    elseif runData.display.keyboardInputMode ~= ...
-            "disabled_by_gui_mouse_mode"
-        runData.display.keyboardInputMode = "disabled_unavailable";
-    end
+        writeJson(planFile, plan);
 
-    mouseCancelAvailable = false;
-    mouseButtonWasDown = false;
-    if guiMouseCancelEnabled
-        try
-            [~,~,mouseButtons] = GetMouse;
-            mouseButtonWasDown = any(mouseButtons);
-            mouseCancelAvailable = true;
-            runData.display.guiCancelInputMode = ...
-                "screen_mex_global_mouse_press";
-        catch mouseCancelError
-            runData.display.guiCancelDiagnostic = ...
-                string(mouseCancelError.message);
+        if ~isempty(cancelRequestedFcn) && cancelRequestedFcn()
+            presenter.send(struct('command', 'cancel'));
+            wait.cancelSent = true;
+        else
+            fprintf('[vstim] Presenting %d trials/patterns.\n', height(sequence.trials));
+            presenter.send(struct('command', 'go', 'planFile', char(planFile)));
         end
+        timeoutSec = 1.5*runData.sequence.estimatedTotalDurationSec + 120;
+        [message, wait] = awaitPresenter(presenter, "done", timeoutSec, wait); %#ok<ASGLU>
     end
-    fprintf('[vstim] Starting visual presentation (%d trials/patterns).\n', ...
-        nTrials);
-    vbl = Screen('Flip', win);
-    flipImmediatelyAfterISI = false;
-    nextProgressUpdateSec = GetSecs+1;
-
-    % Exercise each rendering path in the back buffer before recorded
-    % stimulation begins. The buffer is overwritten with gray before every
-    % flip, so none of these representative stimuli becomes visible.
-    warmupTrialIndices = 1;
-    if ismember('stimulusType',sequence.trials.Properties.VariableNames)
-        stimulusTypes = unique(sequence.trials.stimulusType,'stable');
-        warmupTrialIndices = zeros(numel(stimulusTypes),1);
-        for warmupTypeIndex = 1:numel(stimulusTypes)
-            warmupTrialIndices(warmupTypeIndex) = find( ...
-                sequence.trials.stimulusType == ...
-                stimulusTypes(warmupTypeIndex),1,'first');
-        end
-    end
-    warmupFlipTimes = nan(numel(warmupTrialIndices),1);
-    warmupMisses = zeros(numel(warmupTrialIndices),1);
-    for warmupIndex = 1:numel(warmupTrialIndices)
-        trialIndex = warmupTrialIndices(warmupIndex);
-        Screen('FillRect',win,cfg.display.backgroundGray);
-        vstim.drawStimulus(win,geometry,cfg,sequence,trialIndex,1,0);
-        Screen('FillRect',win,cfg.display.backgroundGray);
-        [vbl,warmupFlipTimes(warmupIndex),~,warmupMisses(warmupIndex)] = ...
-            Screen('Flip',win,vbl+0.5*ifi);
-    end
-    runData.display.hiddenWarmupTrialIndices = warmupTrialIndices;
-    runData.display.hiddenWarmupFlipTimesSec = warmupFlipTimes;
-    runData.display.hiddenWarmupMissedDeadlineCount = ...
-        sum(warmupMisses > 0);
-
-    % Hold a visible gray baseline for the requested number of display
-    % intervals. TTL remains low throughout warm-up and pre-roll.
-    runData.blank.pre.startedSec = vbl;
-    nPreRunBlankIntervals = max(0, ...
-        round(cfg.display.preRunBlankSec/ifi));
-    preRunFlipTimes = nan(max(0,nPreRunBlankIntervals-1),1);
-    preRunMisses = zeros(size(preRunFlipTimes));
-    for blankFrame = 1:numel(preRunFlipTimes)
-        Screen('FillRect',win,cfg.display.backgroundGray);
-        [vbl,preRunFlipTimes(blankFrame),~,preRunMisses(blankFrame)] = ...
-            Screen('Flip',win,vbl+0.5*ifi);
-        if ~isempty(progressFcn) && GetSecs >= nextProgressUpdateSec
-            try
-                progressUpdateStartedSec = GetSecs;
-                progressFcn([],[]);
-                progressUpdateDurationSec = GetSecs-progressUpdateStartedSec;
-                runData.display.guiProgressUpdateCount = ...
-                    runData.display.guiProgressUpdateCount+1;
-                runData.display.guiProgressMaximumUpdateSec = max( ...
-                    runData.display.guiProgressMaximumUpdateSec, ...
-                    progressUpdateDurationSec);
-            catch progressError
-                runData.display.guiProgressDiagnostic = ...
-                    string(progressError.message);
-                progressFcn = [];
-            end
-            nextProgressUpdateSec = GetSecs+1;
-        end
-    end
-    runData.blank.pre.flipTimesSec = preRunFlipTimes;
-    runData.blank.pre.missedDeadlineCount = sum(preRunMisses > 0);
-
-    for t = 1:nTrials
-        tr = sequence.trials(t,:);
-        nFrames = max(1, round(tr.durationSec/ifi));
-        flipTimes = nan(nFrames, 1);
-        frameValues = nan(nFrames, 1);
-        missedDeadlines = zeros(nFrames, 1);
-        trialDisplayOnset = NaN;
-
-        for frame = 1:nFrames
-            if frame == 1 || isnan(trialDisplayOnset)
-                elapsed = 0;
-            else
-                % Predict the next displayed frame from the most recent
-                % actual VBL timestamp. If a deadline was missed, phase
-                % catches up on the following frame instead of permanently
-                % slowing the drifting grating.
-                elapsed = max(0, vbl + ifi - trialDisplayOnset);
-            end
-            Screen('FillRect', win, cfg.display.backgroundGray);
-            info = vstim.drawStimulus(win, geometry, cfg, sequence, t, frame, elapsed);
-            if frame == 1 && flipImmediatelyAfterISI
-                % The explicit ISI wait has already elapsed. Do not reuse
-                % the gray flip's old vbl timestamp.
-                requestedFlip = 0;
-                flipImmediatelyAfterISI = false;
-            else
-                requestedFlip = vbl + 0.5*ifi;
-            end
-            [vbl, stimulusOnset, ~, missed] = ...
-                Screen('Flip', win, requestedFlip);
-            if frame == 1
-                trialDisplayOnset = stimulusOnset;
-                runData.presentation.flipOnsetSec(t) = stimulusOnset;
-                if t == 1
-                    runData.blank.pre.endedSec = stimulusOnset;
-                    runData.blank.pre.actualSec = stimulusOnset - ...
-                        runData.blank.pre.startedSec;
-                end
-                if t > 1 && ...
-                        ~isnan(runData.presentation.flipOffsetSec(t-1))
-                    runData.presentation.actualInterStimulusSec(t-1) = ...
-                        stimulusOnset - ...
-                        runData.presentation.flipOffsetSec(t-1);
-                end
-                % For a zero-ISI sequence, the next pattern's first flip is
-                % the preceding pattern's actual display offset.
-                if t > 1 && sequence.trials.interStimulusSec(t-1) == 0
-                    runData.presentation.flipOffsetSec(t-1) = stimulusOnset;
-                end
-                ttl.high();
-                runData.presentation.ttlHighSec(t) = GetSecs;
-            elseif frame == 2
-                % Lower the line only after the second frame has appeared.
-                % The pulse therefore spans the first displayed frame and
-                % introduces no blocking wait into stimulus preparation.
-                ttl.low();
-                runData.presentation.ttlLowSec(t) = GetSecs;
-            end
-            flipTimes(frame) = stimulusOnset;
-            missedDeadlines(frame) = max(0, missed);
-            if isfield(info, 'centerDeg')
-                frameValues(frame) = info.centerDeg;
-            end
-            runData.presentation.framesPresented(t) = frame;
-
-            if ~isempty(progressFcn) && GetSecs >= nextProgressUpdateSec
-                try
-                    progressUpdateStartedSec = GetSecs;
-                    progressFcn([],[]);
-                    progressUpdateDurationSec = ...
-                        GetSecs-progressUpdateStartedSec;
-                    runData.display.guiProgressUpdateCount = ...
-                        runData.display.guiProgressUpdateCount+1;
-                    runData.display.guiProgressMaximumUpdateSec = max( ...
-                        runData.display.guiProgressMaximumUpdateSec, ...
-                        progressUpdateDurationSec);
-                catch progressError
-                    runData.display.guiProgressDiagnostic = ...
-                        string(progressError.message);
-                    progressFcn = [];
-                end
-                nextProgressUpdateSec = GetSecs+1;
-            end
-
-            if mouseCancelAvailable && ...
-                    mod(frame-1,guiCancelPollStride) == 0
-                % GetMouse reads button state through Screen's
-                % GetMouseHelper and does not require PsychHID or MATLAB's
-                % GUI callback queue. Poll at 20 Hz for responsive clicks
-                % without adding a mouse query to every display refresh.
-                try
-                    [~,~,mouseButtons] = GetMouse;
-                    mouseButtonIsDown = any(mouseButtons);
-                    if mouseButtonIsDown && ~mouseButtonWasDown
-                        cancelTargetPressed = true;
-                        if ~isempty(guiCancelTargetBoundsPx)
-                            pointerPosition = ...
-                                double(get(groot,'PointerLocation'));
-                            cancelTargetPressed = ...
-                                pointerPosition(1) >= ...
-                                    guiCancelTargetBoundsPx(1) && ...
-                                pointerPosition(1) <= ...
-                                    guiCancelTargetBoundsPx(3) && ...
-                                pointerPosition(2) >= ...
-                                    guiCancelTargetBoundsPx(2) && ...
-                                pointerPosition(2) <= ...
-                                    guiCancelTargetBoundsPx(4);
-                        end
-                        if cancelTargetPressed
-                            error('vstim:UserAbort', ...
-                                ['User canceled with the VisualStimGUI ' ...
-                                 'Cancel run control.'])
-                        end
-                    end
-                    mouseButtonWasDown = mouseButtonIsDown;
-                catch mouseCancelError
-                    if strcmp(mouseCancelError.identifier, ...
-                            'vstim:UserAbort')
-                        rethrow(mouseCancelError)
-                    end
-                    mouseCancelAvailable = false;
-                    runData.display.guiCancelInputMode = ...
-                        "disabled_after_mouse_error";
-                    runData.display.guiCancelDiagnostic = ...
-                        string(mouseCancelError.message);
-                end
-            end
-
-            if keyboardQueueCreated
-                try
-                    [keyPressed, firstPress] = KbQueueCheck;
-                    if keyPressed && firstPress(escapeKey) > 0
-                        error('vstim:UserAbort', ...
-                            'User aborted with Escape.')
-                    end
-                catch keyboardRuntimeError
-                    if strcmp(keyboardRuntimeError.identifier, ...
-                            'vstim:UserAbort')
-                        rethrow(keyboardRuntimeError)
-                    elseif ~ispc
-                        rethrow(keyboardRuntimeError)
-                    end
-                    % A Windows PsychHID queue can pass initialization and
-                    % still fail later. Fall back to polling without
-                    % stopping the visual stimulus.
-                    keyboardQueueCreated = false;
-                    try
-                        KbQueueStop;
-                        KbQueueRelease;
-                    catch
-                    end
-                    try
-                        clear KbCheck
-                        KbCheck;
-                        keyboardFallbackPolling = true;
-                        keyboardPollStride = ...
-                            max(1,round(frameRate/10));
-                        runData.display.keyboardInputMode = ...
-                            "runtime_10_Hz_polling";
-                        runData.display.keyboardQueueRuntimeWarning = ...
-                            string(keyboardRuntimeError.message);
-                    catch keyboardPollingError
-                        keyboardFallbackPolling = false;
-                        keyboardAvailable = false;
-                        runData.display.keyboardAccessAvailable = false;
-                        runData.display.keyboardInputMode = ...
-                            "disabled_unavailable";
-                        runData.display.keyboardDiagnostic = ...
-                            string(keyboardPollingError.message);
-                        runData.display.keyboardQueueRuntimeWarning = ...
-                            string(keyboardRuntimeError.message);
-                    end
-                end
-            elseif keyboardFallbackPolling && ...
-                    mod(frame-1,keyboardPollStride) == 0
-                try
-                    [keyPressed,~,keyCode] = KbCheck;
-                    if keyPressed && keyCode(escapeKey)
-                        error('vstim:UserAbort', ...
-                            'User aborted with Escape.')
-                    end
-                catch keyboardRuntimeError
-                    if strcmp(keyboardRuntimeError.identifier, ...
-                            'vstim:UserAbort')
-                        rethrow(keyboardRuntimeError)
-                    elseif ~ispc
-                        rethrow(keyboardRuntimeError)
-                    end
-                    keyboardFallbackPolling = false;
-                    keyboardAvailable = false;
-                    runData.display.keyboardAccessAvailable = false;
-                    runData.display.keyboardInputMode = ...
-                        "disabled_unavailable";
-                    runData.display.keyboardDiagnostic = ...
-                        string(keyboardRuntimeError.message);
-                end
-            end
-        end
-
-        if tr.interStimulusSec > 0 || t == nTrials
-            Screen('FillRect', win, cfg.display.backgroundGray);
-            [vbl, offsetTime] = Screen('Flip', win, vbl + 0.5*ifi);
-            runData.presentation.flipOffsetSec(t) = offsetTime;
-        end
-        runData.presentation.frameFlipTimesSec{t} = flipTimes;
-        runData.presentation.frameValues{t} = frameValues;
-        runData.presentation.missedFlipCount(t) = ...
-            sum(missedDeadlines > 0);
-        runData.presentation.maximumMissSec(t) = max(missedDeadlines);
-        frameIntervals = diff(flipTimes);
-        if ~isempty(frameIntervals)
-            runData.presentation.longFrameIntervalCount(t) = ...
-                sum(frameIntervals > 1.5*ifi);
-            runData.presentation.estimatedDroppedRefreshCount(t) = ...
-                sum(max(0,round(frameIntervals/ifi)-1));
-            runData.presentation.maximumFrameIntervalSec(t) = ...
-                max(frameIntervals);
-        end
-        runData.presentation.completed(t) = true;
-
-        if tr.interStimulusSec > 0 && t < nTrials
-            % Keep the already-flipped gray frame visible for at least the
-            % requested interval. The next trial flips immediately after
-            % this wait and does not schedule against the now-stale vbl.
-            WaitSecs('UntilTime', ...
-                runData.presentation.flipOffsetSec(t) + ...
-                tr.interStimulusSec);
-            flipImmediatelyAfterISI = true;
-        end
-    end
-
-    % The final trial has already flipped the display back to gray. Keep
-    % that gray frame visible after normal completion while TTL stays low.
-    runData.blank.post.startedSec = ...
-        runData.presentation.flipOffsetSec(nTrials);
-    nPostRunBlankIntervals = max(0, ...
-        round(cfg.display.postRunBlankSec/ifi));
-    postRunFlipTimes = nan(nPostRunBlankIntervals,1);
-    postRunMisses = zeros(nPostRunBlankIntervals,1);
-    for blankFrame = 1:nPostRunBlankIntervals
-        Screen('FillRect',win,cfg.display.backgroundGray);
-        [vbl,postRunFlipTimes(blankFrame),~,postRunMisses(blankFrame)] = ...
-            Screen('Flip',win,vbl+0.5*ifi);
-        if ~isempty(progressFcn) && GetSecs >= nextProgressUpdateSec
-            try
-                progressUpdateStartedSec = GetSecs;
-                progressFcn([],[]);
-                progressUpdateDurationSec = GetSecs-progressUpdateStartedSec;
-                runData.display.guiProgressUpdateCount = ...
-                    runData.display.guiProgressUpdateCount+1;
-                runData.display.guiProgressMaximumUpdateSec = max( ...
-                    runData.display.guiProgressMaximumUpdateSec, ...
-                    progressUpdateDurationSec);
-            catch progressError
-                runData.display.guiProgressDiagnostic = ...
-                    string(progressError.message);
-                progressFcn = [];
-            end
-            nextProgressUpdateSec = GetSecs+1;
-        end
-    end
-    runData.blank.post.flipTimesSec = postRunFlipTimes;
-    runData.blank.post.missedDeadlineCount = sum(postRunMisses > 0);
-    if isempty(postRunFlipTimes)
-        runData.blank.post.endedSec = ...
-            runData.blank.post.startedSec;
-    else
-        runData.blank.post.endedSec = postRunFlipTimes(end);
-    end
-    runData.blank.post.actualSec = runData.blank.post.endedSec - ...
-        runData.blank.post.startedSec;
-
-    runData.display.screenReportedMissedFlipCount = ...
-        sum(runData.presentation.missedFlipCount);
-    runData.display.longFrameIntervalCount = ...
-        sum(runData.presentation.longFrameIntervalCount);
-    runData.display.estimatedDroppedRefreshCount = ...
-        sum(runData.presentation.estimatedDroppedRefreshCount);
-    totalPresentedFrames = sum(runData.presentation.framesPresented);
-    runData.display.longFrameIntervalFraction = ...
-        runData.display.longFrameIntervalCount / ...
-        max(1,totalPresentedFrames);
-    runData.display.maximumMissSec = ...
-        max(runData.presentation.maximumMissSec);
-    runData.display.maximumFrameIntervalSec = ...
-        max(runData.presentation.maximumFrameIntervalSec);
-    runData.status.completed = true;
-    if runData.display.longFrameIntervalCount == 0
-        runData.status.message = ...
-            "Completed normally; no long frame intervals";
-    else
-        runData.status.message = sprintf( ...
-            ['Completed with %d long frame interval(s), approximately %d ' ...
-            'dropped refresh(es) (%.3f%% of frames).'], ...
-            runData.display.longFrameIntervalCount, ...
-            runData.display.estimatedDroppedRefreshCount, ...
-            100*runData.display.longFrameIntervalFraction);
-    end
+    presenter.waitForExit(10);
 catch ME
-    if strcmp(ME.identifier, 'vstim:UserAbort')
-        runData.status.aborted = true;
-        runData.status.message = string(ME.message);
-    else
-        runData.status.message = string(getReport(ME, 'extended', ...
-            'hyperlinks', 'off'));
+    presenterError = string(getReport(ME, 'extended', 'hyperlinks', 'off'));
+    if ~isempty(presenter)
+        presenter.send(struct('command', 'abort'));
+        presenter.terminate(5);
     end
 end
 
-if ~isempty(ttl)
-    ttl.low();
-    runData.sync.endedLow = true;
-    delete(ttl);
-end
-if keyboardQueueCreated
+result = struct();
+if isfile(resultFile)
     try
-        KbQueueStop;
-        KbQueueRelease;
-    catch
+        result = jsondecode(fileread(resultFile));
+    catch decodeError
+        presenterError = presenterError + newline + ...
+            "Could not read the presenter result: " + decodeError.message;
     end
 end
-Priority(0);
-ShowCursor;
-if ~isempty(win)
-    Screen('CloseAll');
+runData = mergePresenterResult(runData, result, sequence, frameValues, display);
+if strlength(presenterError) > 0
+    runData.status.completed = false;
+    runData.status.aborted = false;
+    runData.status.message = presenterError;
+end
+if ~isempty(presenter)
+    runData.display.presenterLog = presenter.logTail(8000);
+    runData.display.presenterOtherOutput = presenter.OtherOutput;
+    runData.display.presenterExitCode = presenter.exitCode();
+end
+runData.display.presenterLastReportedTrial = wait.progressTrial;
+
+% The presenter lowers the TTL itself. If it could not (crash, kill), reset
+% the line from MATLAB so it is never left high.
+if runData.sync.enabled && ~runData.sync.endedLow
+    [runData.sync.endedLow, runData.sync.forcedLowDiagnostic] = ...
+        vstim.forceTtlLow(cfg.sync);
+    runData.sync.forcedLowByMatlab = true;
 end
 
 try
     runData.display.presentationQuality = ...
         vstim.assessPresentationQuality(runData);
     if runData.status.completed
-        runData.status.message = ...
-            runData.display.presentationQuality.summary;
+        runData.status.message = runData.display.presentationQuality.summary;
     end
 catch qualityError
     runData.display.presentationQuality = struct( ...
-        'verdict',"UNAVAILABLE", ...
-        'summary',"Presentation QC could not be calculated.", ...
-        'diagnostic',string(qualityError.message));
+        'verdict', "UNAVAILABLE", ...
+        'summary', "Presentation QC could not be calculated.", ...
+        'diagnostic', string(qualityError.message));
 end
 
 runData.status.endedAt = datetime('now');
 stamp = string(datetime('now', 'Format', 'yyyyMMdd_HHmmss'));
-filename = vstim.stimulusRunFilename(cfg,stamp);
+filename = vstim.stimulusRunFilename(cfg, stamp);
 runData.status.savedFile = fullfile(cfg.session.outputDirectory, filename);
 save(runData.status.savedFile, 'runData', '-v7.3');
 
 if ~runData.status.completed && ~runData.status.aborted
     error('vstim:PresentationFailed', '%s', runData.status.message)
+end
+end
+
+% -------------------------------------------------------------------------
+
+function backend = presenterBackend
+backend = string(getenv('VSTIM_PRESENTER_BACKEND'));
+if strlength(backend) == 0
+    backend = "psychopy";
+end
+if ~any(backend == ["psychopy", "simulated"])
+    error('vstim:UnknownPresenterBackend', ...
+        'VSTIM_PRESENTER_BACKEND must be psychopy or simulated, not "%s".', backend)
+end
+end
+
+function requireVerifiedRendering(cfg, installation)
+% Grating phase and drift direction depend on PsychoPy's texture convention,
+% which the installer's self-test measures on this computer.
+isGrating = any(string(cfg.protocol) == ["Fast Gabor tiling", ...
+    "Targeted Gabor grid", "Gabor + inverse stimuli"]);
+verified = isfield(installation, 'psychopy') && ...
+    isfield(installation.psychopy, 'selftestPassed') && ...
+    logical(installation.psychopy.selftestPassed);
+if isGrating && ~verified && getenv('VSTIM_ALLOW_UNVERIFIED_RENDERING') ~= "1"
+    error('vstim:RenderingNotVerified', ...
+        ['PsychoPy grating rendering has not been verified on this computer. ' ...
+         'Run installVisualStim and complete the rendering self-test.'])
+end
+end
+
+function request = presenterRequest(cfg, installation, resultFile, backend)
+d = cfg.display;
+request.protocolVersion = 1;
+request.resultFile = char(resultFile);
+request.display.screenNumber = d.screenNumber;
+request.display.backgroundGray = double(d.backgroundGray);
+request.display.skipSyncTests = logical(d.skipSyncTests);
+request.display.warpMode = string(d.warpMode);
+request.display.warpFile = string(d.warpFile);
+request.display.warpEyepoint = warpEyepoint(d);
+request.display.monitorWidthCm = double(d.monitorWidthCm);
+request.display.monitorHeightCm = double(d.monitorHeightCm);
+% The monitor faces the eye horizontally, so the perpendicular eye-to-
+% screen distance is the horizontal distance to the monitor center.
+request.display.monitorDistanceCm = double(d.monitorHorizontalDistanceCm);
+request.display.expectedResolutionPx = double(d.resolutionPx(:)');
+request.sync.enabled = logical(cfg.sync.enabled);
+request.sync.device = syncDevice(cfg.sync);
+request.sync.nidaqLine = "";
+if isfield(cfg.sync, 'nidaqLine')
+    request.sync.nidaqLine = string(cfg.sync.nidaqLine);
+end
+request.sync.port = string(cfg.sync.port);
+request.sync.baudRate = double(cfg.sync.baudRate);
+request.sync.highCommand = char(cfg.sync.highCommand);
+request.sync.lowCommand = char(cfg.sync.lowCommand);
+request.sync.initialLowPauseSec = double(cfg.sync.initialLowPauseSec);
+if isfield(installation, 'psychopy') && ...
+        isfield(installation.psychopy, 'gratingPhaseSign') && ...
+        isfinite(double(installation.psychopy.gratingPhaseSign))
+    request.gratingConvention.phaseSign = ...
+        double(installation.psychopy.gratingPhaseSign);
+    request.gratingConvention.phaseOffsetCycles = ...
+        double(installation.psychopy.gratingPhaseOffsetCycles);
+end
+request.goTimeoutSec = 600;
+request.progressIntervalSec = 1;
+simulation = string(getenv('VSTIM_SIMULATION'));
+if backend == "simulated" && strlength(simulation) > 0
+    request.simulation = jsondecode(simulation);
+end
+end
+
+function eyepoint = warpEyepoint(display)
+% PsychoPy Warper eyepoint: normalized screen position (origin bottom-left)
+% of the point nearest the eye. The monitor is vertical and rotated to face
+% the eye horizontally, so it is horizontally centered and lies
+% monitorCenterYcm below the monitor center. warpEyepoint overrides this.
+if ~isempty(display.warpEyepoint)
+    eyepoint = double(display.warpEyepoint(:)');
+    return
+end
+eyepoint = [0.5, min(1, max(0, ...
+    0.5 - double(display.monitorCenterYcm)/double(display.monitorHeightCm)))];
+end
+
+function [message, wait] = awaitPresenter(presenter, wanted, timeoutSec, wait)
+% Wait for one presenter event while keeping MATLAB callbacks running.
+% "done" always ends the wait: the presenter stopped (finished, cancelled
+% or failed) before reaching the wanted event.
+started = tic;
+while true
+    % Messages that arrived after an earlier wanted event (e.g. "done"
+    % right behind "ready" after an early cancel) are kept in the backlog.
+    messages = [wait.backlog, presenter.readMessages()];
+    wait.backlog = {};
+    for i = 1:numel(messages)
+        candidate = messages{i};
+        if ~isfield(candidate, 'event')
+            continue
+        end
+        event = string(candidate.event);
+        if event == "progress"
+            wait.progressTrial = double(candidate.trial);
+        elseif event == wanted || event == "done"
+            candidate.event = event;
+            message = candidate;
+            wait.backlog = messages(i+1:end);
+            return
+        end
+    end
+    if ~wait.cancelSent && ~isempty(wait.cancelFcn)
+        cancelRequested = false;
+        try
+            cancelRequested = logical(wait.cancelFcn());
+        catch
+        end
+        if cancelRequested
+            presenter.send(struct('command', 'cancel'));
+            wait.cancelSent = true;
+            fprintf('[vstim] Cancel requested; stopping presentation...\n');
+        end
+    end
+    if ~isempty(wait.progressFcn) && toc(wait.lastRepaint) >= 0.25
+        wait.lastRepaint = tic;
+        try
+            wait.progressFcn([], []);
+        catch
+            wait.progressFcn = [];
+        end
+    end
+    if ~presenter.isRunning()
+        messages = presenter.readMessages();
+        if ~isempty(messages)
+            wait.backlog = messages;
+            continue        % handle them above before reporting an exit
+        end
+        error('vstim:PresenterExited', ...
+            'The PsychoPy presenter exited unexpectedly (exit code %d).\n%s', ...
+            presenter.exitCode(), presenter.logTail())
+    end
+    if toc(started) > timeoutSec
+        error('vstim:PresenterTimeout', ...
+            'The PsychoPy presenter did not report "%s" within %.0f s.\n%s', ...
+            wanted, timeoutSec, presenter.logTail())
+    end
+    pause(0.05);
+end
+end
+
+function runData = mergePresenterResult(runData, result, sequence, frameValues, display)
+% Convert the presenter's JSON result into the runData layout that the
+% Psychtoolbox version saved, so analysis and QC code are unchanged.
+if isfield(result, 'status')
+    runData.status.completed = logical(result.status.completed);
+    runData.status.aborted = logical(result.status.aborted);
+    runData.status.message = string(result.status.message);
+    if isfield(result.status, 'traceback') && ...
+            strlength(string(result.status.traceback)) > 0
+        runData.status.presenterTraceback = string(result.status.traceback);
+    end
+else
+    runData.status.message = "The presenter did not write a result.";
+end
+if isfield(result, 'display') && isstruct(result.display) && ...
+        ~isempty(fieldnames(result.display))
+    display = result.display;
+end
+if isstruct(display) && isfield(display, 'ifiSec')
+    ifi = double(display.ifiSec);
+    runData.display.ifiSec = ifi;
+    runData.display.measuredFrameRate = double(display.measuredFrameRate);
+    runData.display.frameRateSource = string(display.frameRateSource);
+    runData.display.windowRect = [0 0 double(display.windowSizePx(:)')];
+    for name = ["screenNumber", "warpMode", "warpEyepoint", ...
+            "psychopyVersion", "pythonVersion", "highPriority"]
+        if isfield(display, name)
+            runData.display.(name) = display.(name);
+        end
+    end
+end
+if isfield(result, 'input')
+    runData.display.keyboardInputMode = string(result.input.keyboardInputMode);
+    runData.display.keyboardDiagnostic = string(result.input.keyboardDiagnostic);
+    runData.display.cancelSource = string(result.input.cancelSource);
+end
+if isfield(result, 'sync')
+    runData.sync.startedLow = logical(result.sync.startedLow);
+    runData.sync.endedLow = logical(result.sync.endedLow);
+end
+if isfield(runData.display, 'ifiSec')
+    runData.sync.mode = "onset_frame_pulse";
+    runData.sync.modeReason = "one_display_frame_pulse_for_every_trial";
+    runData.sync.onsetPulseFrames = 1;
+    runData.sync.expectedOnsetPulseSec = runData.display.ifiSec;
+    runData.sync.timestampsRepresentPhysicalCommands = runData.sync.enabled;
+end
+
+if isempty(sequence) || ~isfield(result, 'presentation')
+    return
+end
+P = result.presentation;
+n = height(sequence.trials);
+framesPresented = numericColumn(P.framesPresented, n);
+framesPresented(~isfinite(framesPresented)) = 0;
+flat = numericColumn(P.frameFlipTimesFlat, sum(framesPresented));
+flipTimes = mat2cell(flat, framesPresented, 1);
+presentation = table((1:n)', numericColumn(P.flipOnsetSec, n), ...
+    numericColumn(P.flipOffsetSec, n), numericColumn(P.ttlHighSec, n), ...
+    numericColumn(P.ttlLowSec, n), framesPresented, ...
+    logical(numericColumn(P.completed, n)), strings(n, 1), ...
+    'VariableNames', {'trialIndex', 'flipOnsetSec', 'flipOffsetSec', ...
+    'ttlHighSec', 'ttlLowSec', 'framesPresented', 'completed', 'message'});
+presentation.frameFlipTimesSec = flipTimes;
+presentation.frameValues = cell(n, 1);
+presentation.missedFlipCount = numericColumn(P.missedFlipCount, n);
+presentation.maximumMissSec = numericColumn(P.maximumMissSec, n);
+presentation.longFrameIntervalCount = zeros(n, 1);
+presentation.estimatedDroppedRefreshCount = zeros(n, 1);
+presentation.maximumFrameIntervalSec = zeros(n, 1);
+presentation.actualInterStimulusSec = numericColumn(P.actualInterStimulusSec, n);
+ifi = runData.display.ifiSec;
+for t = 1:n
+    values = frameValues{t};
+    presentation.frameValues{t} = values(1:min(numel(values), framesPresented(t)));
+    intervals = diff(flipTimes{t});
+    if ~isempty(intervals)
+        presentation.longFrameIntervalCount(t) = sum(intervals > 1.5*ifi);
+        presentation.estimatedDroppedRefreshCount(t) = ...
+            sum(max(0, round(intervals/ifi)-1));
+        presentation.maximumFrameIntervalSec(t) = max(intervals);
+    end
+end
+runData.presentation = presentation;
+
+for phase = ["pre", "post"]
+    blank = result.blank.(phase);
+    runData.blank.(phase).requestedSec = double(blank.requestedSec);
+    runData.blank.(phase).startedSec = numericColumn(blank.startedSec, 1);
+    runData.blank.(phase).endedSec = numericColumn(blank.endedSec, 1);
+    runData.blank.(phase).actualSec = numericColumn(blank.actualSec, 1);
+    runData.blank.(phase).flipTimesSec = numericColumn(blank.flipTimesSec, []);
+    runData.blank.(phase).missedDeadlineCount = double(blank.missedDeadlineCount);
+end
+runData.display.hiddenWarmupTrialIndices = ...
+    numericColumn(result.warmup.trialIndices, []);
+runData.display.hiddenWarmupFlipTimesSec = ...
+    numericColumn(result.warmup.flipTimesSec, []);
+runData.display.hiddenWarmupMissedDeadlineCount = ...
+    double(result.warmup.missedDeadlineCount);
+
+runData.display.screenReportedMissedFlipCount = sum(presentation.missedFlipCount);
+runData.display.longFrameIntervalCount = sum(presentation.longFrameIntervalCount);
+runData.display.estimatedDroppedRefreshCount = ...
+    sum(presentation.estimatedDroppedRefreshCount);
+runData.display.longFrameIntervalFraction = ...
+    runData.display.longFrameIntervalCount / max(1, sum(framesPresented));
+runData.display.maximumMissSec = max(presentation.maximumMissSec);
+runData.display.maximumFrameIntervalSec = max(presentation.maximumFrameIntervalSec);
+if runData.status.completed
+    if runData.display.longFrameIntervalCount == 0
+        runData.status.message = "Completed normally; no long frame intervals";
+    else
+        runData.status.message = sprintf( ...
+            ['Completed with %d long frame interval(s), approximately %d ' ...
+             'dropped refresh(es) (%.3f%% of frames).'], ...
+            runData.display.longFrameIntervalCount, ...
+            runData.display.estimatedDroppedRefreshCount, ...
+            100*runData.display.longFrameIntervalFraction);
+    end
+end
+end
+
+function values = numericColumn(value, n)
+% jsondecode returns scalars, column vectors, or (when every element is
+% null) a cell array of []. Normalize to a numeric column; null -> NaN.
+if iscell(value)
+    values = nan(numel(value), 1);
+    for i = 1:numel(value)
+        if ~isempty(value{i})
+            values(i) = double(value{i});
+        end
+    end
+elseif isempty(value)
+    values = zeros(0, 1);
+else
+    values = double(value(:));
+end
+if ~isempty(n) && numel(values) ~= n
+    if isempty(values)
+        values = nan(n, 1);
+    else
+        error('vstim:PresenterResultShape', ...
+            'Presenter result has %d values where %d were expected.', ...
+            numel(values), n)
+    end
+end
+end
+
+function writeJson(filename, value)
+fid = fopen(filename, 'w', 'n', 'UTF-8');
+if fid < 0
+    error('vstim:PresenterFileWriteFailed', 'Could not write %s.', filename)
+end
+cleanup = onCleanup(@() fclose(fid));
+fwrite(fid, jsonencode(value), 'char');
+end
+
+function removeDirectory(directory)
+if isfolder(directory)
+    try
+        rmdir(directory, 's');
+    catch
+    end
+end
+end
+
+function device = syncDevice(sync)
+% Configurations saved before NI-DAQmx support have no device: Arduino.
+device = "arduino";
+if isfield(sync, 'device') && strlength(string(sync.device)) > 0
+    device = lower(string(sync.device));
 end
 end
